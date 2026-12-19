@@ -11,7 +11,7 @@ import {
 
 import {type Change, tracker} from './app/changes.ts';
 import {openComparison} from './app/compare.ts';
-import {fileMarker, type Marker, readConfig} from './app/config.ts';
+import {readConfig} from './app/config.ts';
 import {panel, type Panel} from './app/panel.ts';
 
 const widget = 'pi-ui-sidebar';
@@ -23,7 +23,7 @@ const noop = (): void => {
 const column = (
   screen: TUI,
   theme: Theme,
-  marker: Marker,
+  marker: string,
   files: () => Change[],
   onCompare: (path: string) => void,
   onClear: () => void,
@@ -178,7 +178,7 @@ export default (pi: ExtensionAPI): void => {
 
   const mount = async (ctx: ExtensionContext): Promise<void> => {
     const config = await readConfig();
-    const marker = fileMarker(config?.marker);
+    const marker = typeof config?.marker === 'string' ? config.marker : '';
 
     ctx.ui.setWidget(widget, (screen, theme) => {
       tui = screen;

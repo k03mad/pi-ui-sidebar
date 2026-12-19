@@ -13,7 +13,6 @@ import {
 } from '@earendil-works/pi-tui';
 
 import type {Change} from './changes.ts';
-import type {Marker} from './config.ts';
 
 export interface Panel {
   files: Change[];
@@ -49,12 +48,14 @@ export const panel = (
   theme: Theme,
   width: number,
   height: number,
-  [regular, last]: Marker,
+  marker: string,
 ): Panel => {
   // reserve the last cell for the scrollbar
   const end = width - 1;
   const home = homedir();
   const fg = theme.fg.bind(theme);
+  const prefix = marker ? fg('dim', plain(marker)) : '';
+  const prefixWidth = visibleWidth(prefix);
   const {hyperlinks} = getCapabilities();
 
   const link = (label: string, path: string): string =>
@@ -111,10 +112,9 @@ export const panel = (
         starts[body.length] = start;
       }
 
-      const marker = file === group.at(-1) ? last : regular;
-      const name = tail(plain(paths.basename(path)), Math.max(2, start - visibleWidth(marker) - 2));
+      const name = tail(plain(paths.basename(path)), Math.max(2, start - prefixWidth - 1));
       keys.push(path);
-      body.push(row(`${fg('dim', marker)} ${link(name, path)}`, right, start));
+      body.push(row(`${prefix}${link(name, path)}`, right, start));
     }
   }
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0]
+
+### Changed
+
+- **Breaking:** `ui-sidebar.marker` is now a literal prefix. Replace preset names with the text you want, including any trailing spaces. Remove the setting to show file names without a marker or indentation.
+
 ## [0.3.1]
 
 ### Changed
