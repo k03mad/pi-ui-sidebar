@@ -21,7 +21,7 @@ pi install npm:@k03mad/pi-ui-sidebar
 
 ## Usage
 
-The sidebar appears after a successful `edit` or `write`. Use fullscreen mode with at least 114 columns and 16 rows. Smaller terminals and regular mode show a file count instead.
+The sidebar appears after a successful `edit` or `write` only in fullscreen mode with at least 114 columns and 16 rows.
 
 Directories are sorted alphabetically by path. Within each directory, files are sorted by extension, then by name. Files without an extension come first.
 

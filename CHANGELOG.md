@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.1]
+
+### Removed
+
+- The standalone file count above the editor is gone. Nothing appears when the sidebar is hidden or does not fit.
+
 ## [0.2.0]
 
 ### Added

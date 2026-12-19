@@ -6,7 +6,6 @@ import {
   ScrollView,
   type TUI,
   type TuiMouseEventResult,
-  truncateToWidth,
   VStack,
 } from '@earendil-works/pi-tui';
 
@@ -15,7 +14,6 @@ import {openDiff} from './app/diff.ts';
 import {panel, type Panel} from './app/panel.ts';
 
 const widget = 'pi-ui-sidebar';
-const fits = (width: number, height: number): boolean => width >= 114 && height >= 16;
 
 const noop = (): void => {
   // no cached content to invalidate
@@ -160,7 +158,7 @@ const splitLayout = (original: VStack, side: Component, hasFiles: () => boolean)
   split.addChild(side, {
     basis: 34,
     shrink: 0,
-    visible: ({width, height}) => hasFiles() && fits(width, height),
+    visible: ({width, height}) => hasFiles() && width >= 114 && height >= 16,
   });
 
   split.render = (width): string[] => original.render(width);
@@ -214,21 +212,7 @@ export default (pi: ExtensionAPI): void => {
 
       return {
         invalidate: noop,
-        render(width): string[] {
-          if (files.length === 0) {
-            return [];
-          }
-
-          if (
-            split &&
-            host.layoutRoot === split &&
-            fits(screen.terminal.columns, screen.terminal.rows)
-          ) {
-            return [];
-          }
-
-          return [truncateToWidth(theme.fg('dim', ` Edits ${files.length}`), width)];
-        },
+        render: (): string[] => [],
         dispose(): void {
           if (split && isViewportTUI(screen) && host.layoutRoot === split) {
             screen.setLayoutRoot(original);
