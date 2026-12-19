@@ -10,7 +10,8 @@ import {
 } from '@earendil-works/pi-tui';
 
 import {type Change, tracker} from './app/changes.ts';
-import {openDiff} from './app/diff.ts';
+import {openComparison} from './app/compare.ts';
+import {fileMarker, type Marker, readConfig} from './app/config.ts';
 import {panel, type Panel} from './app/panel.ts';
 
 const widget = 'pi-ui-sidebar';
@@ -22,8 +23,9 @@ const noop = (): void => {
 const column = (
   screen: TUI,
   theme: Theme,
+  marker: Marker,
   files: () => Change[],
-  onDiff: (path: string) => void,
+  onCompare: (path: string) => void,
   onClear: () => void,
 ): Component => {
   let cache: Panel | undefined;
@@ -37,7 +39,7 @@ const column = (
     const current = files();
 
     if (!cache || cache.files !== current || cache.width !== width || cache.height !== height) {
-      cache = panel(current, theme, width, height);
+      cache = panel(current, theme, width, height, marker);
     }
 
     return cache;
@@ -77,7 +79,7 @@ const column = (
         return;
       }
 
-      const path = cache?.diffAt(x, y);
+      const path = cache?.fileAtCounts(x, y);
 
       if (!path) {
         return;
@@ -88,7 +90,7 @@ const column = (
       }
 
       if (type === 'release' && from?.path === path && from.x === x && from.y === y) {
-        onDiff(path);
+        onCompare(path);
       }
     },
   };
@@ -174,7 +176,10 @@ export default (pi: ExtensionAPI): void => {
     tui?.requestRender();
   });
 
-  const mount = (ctx: ExtensionContext): void => {
+  const mount = async (ctx: ExtensionContext): Promise<void> => {
+    const config = await readConfig();
+    const marker = fileMarker(config?.marker);
+
     ctx.ui.setWidget(widget, (screen, theme) => {
       tui = screen;
       // Pi exposes setLayoutRoot but no public getter; only wrap a known fullscreen root
@@ -186,24 +191,16 @@ export default (pi: ExtensionAPI): void => {
         const side = column(
           screen,
           theme,
+          marker,
           () => files,
           async path => {
             const saved = await changes.original(path);
 
             if (saved) {
-              await openDiff(ctx, saved, path);
+              await openComparison(ctx, saved, path);
             }
           },
-          async () => {
-            const confirmed = await ctx.ui.confirm(
-              'Clear sidebar?',
-              'Discard saved diffs and start tracking from now. Your files will not change.',
-            );
-
-            if (confirmed) {
-              await changes.clear(ctx);
-            }
-          },
+          () => changes.clear(ctx),
         );
 
         split = splitLayout(original, side, () => files.length > 0);
@@ -224,9 +221,9 @@ export default (pi: ExtensionAPI): void => {
     });
   };
 
-  pi.on('session_start', (_, ctx) => {
+  pi.on('session_start', async (_, ctx) => {
     if (ctx.mode === 'tui') {
-      mount(ctx);
+      await mount(ctx);
     }
   });
 
@@ -237,22 +234,28 @@ export default (pi: ExtensionAPI): void => {
   });
 
   pi.registerCommand('sidebar', {
-    description: 'Toggle the session sidebar (on/off)',
-    handler: (args, ctx) => {
-      if (ctx.mode === 'tui') {
-        const mode = args.trim();
-        const enabled = mode ? mode !== 'off' : !tui;
-
-        if (enabled && !tui) {
-          mount(ctx);
-        }
-
-        if (!enabled && tui) {
-          ctx.ui.setWidget(widget, undefined);
-        }
+    description: 'Toggle the sidebar or clear the edit history (on/off/clear)',
+    handler: async (args, ctx) => {
+      if (ctx.mode !== 'tui') {
+        return;
       }
 
-      return Promise.resolve();
+      const mode = args.trim();
+
+      if (mode === 'clear') {
+        await changes.clear(ctx);
+        return;
+      }
+
+      const enabled = mode ? mode !== 'off' : !tui;
+
+      if (enabled && !tui) {
+        await mount(ctx);
+      }
+
+      if (!enabled && tui) {
+        ctx.ui.setWidget(widget, undefined);
+      }
     },
   });
 };

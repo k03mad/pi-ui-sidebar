@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0]
+
+### Added
+
+- Run `/sidebar clear` to clear the sidebar’s edit history even when the panel is hidden.
+- Set `ui-sidebar.marker` to `branches`, `dot`, `bullet`, `chevron`, `tree`, `vertical` or a custom symbol.
+
+### Changed
+
+- Neutral branches (`├` and `└`) replace the colored `A` and `M` labels by default. Zero line counts are hidden.
+- Clicking × next to **Edits** or running `/sidebar clear` now clears the history immediately, without confirmation. Your files stay untouched.
+
 ## [0.2.1]
 
 ### Removed

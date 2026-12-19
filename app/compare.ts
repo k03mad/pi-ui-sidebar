@@ -1,8 +1,9 @@
 import {spawn} from 'node:child_process';
-import {lstat, readFile} from 'node:fs/promises';
-import path from 'node:path';
+import {lstat} from 'node:fs/promises';
 
-import {getAgentDir, type ExtensionContext} from '@earendil-works/pi-coding-agent';
+import type {ExtensionContext} from '@earendil-works/pi-coding-agent';
+
+import {readConfig} from './config.ts';
 
 const defaultCommand = 'code --diff {original} {current}';
 
@@ -40,21 +41,13 @@ const parseCommand = (value: unknown = defaultCommand): Command | undefined => {
   return {program, args};
 };
 
-const readCommand = async (): Promise<Command | undefined> => {
-  try {
-    const raw = await readFile(path.join(getAgentDir(), 'ext-config.json'), 'utf8');
-    return parseCommand(JSON.parse(raw)['ui-sidebar']?.diffCommand);
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? parseCommand() : undefined;
-  }
-};
-
-export const openDiff = async (
+export const openComparison = async (
   ctx: ExtensionContext,
   original: string,
   current: string,
 ): Promise<void> => {
-  const command = await readCommand();
+  const config = await readConfig();
+  const command = config && parseCommand(config.diffCommand);
 
   if (!command) {
     ctx.ui.notify(
@@ -77,7 +70,7 @@ export const openDiff = async (
 
   const failed = (): void =>
     ctx.ui.notify(
-      `ui-sidebar: Cannot open diff with ${program}. Check PATH and ui-sidebar.diffCommand.`,
+      `ui-sidebar: Cannot compare files with ${program}. Check PATH and ui-sidebar.diffCommand.`,
       'error',
     );
 
