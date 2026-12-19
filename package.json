@@ -1,6 +1,6 @@
 {
   "name": "@k03mad/pi-ui-sidebar",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Track files changed by Pi in a session sidebar and open diffs in your editor",
   "keywords": [
     "diff",

@@ -34,7 +34,7 @@ const tail = (text: string, width: number, separator?: string): string => {
     return text;
   }
 
-  const prefix = separator ? '...' : '…';
+  const prefix = '…';
   const room = width - prefix.length;
   const suffix = sliceByColumn(text, size - room, room, true);
   const start = separator ? suffix.indexOf(separator) : 0;
