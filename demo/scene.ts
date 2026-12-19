@@ -25,4 +25,4 @@ const setup = async ({home}: {home: string}): Promise<string[]> => {
 // the screenshot font has no mathematical minus sign
 const normalize = (text: string): string => text.replaceAll('−', '-');
 
-export default [{cols: 116, rows: 20, marker: 'Changes 6', project: 'git/shop', setup, normalize}];
+export default [{cols: 116, rows: 20, marker: 'Edits ×', project: 'git/shop', setup, normalize}];

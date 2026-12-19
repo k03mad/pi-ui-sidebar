@@ -15,15 +15,7 @@ import {openDiff} from './app/diff.ts';
 import {panel, type Panel} from './app/panel.ts';
 
 const widget = 'pi-ui-sidebar';
-const widths = [25, 34] as const;
-
-const size = (width: number, height: number): number => {
-  if (height < 16 || width < 100) {
-    return 0;
-  }
-
-  return width < 114 ? widths[0] : widths[1];
-};
+const fits = (width: number, height: number): boolean => width >= 114 && height >= 16;
 
 const noop = (): void => {
   // no cached content to invalidate
@@ -34,6 +26,7 @@ const column = (
   theme: Theme,
   files: () => Change[],
   onDiff: (path: string) => void,
+  onClear: () => void,
 ): Component => {
   let cache: Panel | undefined;
 
@@ -52,7 +45,22 @@ const column = (
     return cache;
   };
 
-  const header: Component = {invalidate, render: width => lines(width).header};
+  const header: Component = {
+    invalidate,
+    render: width => lines(width).header,
+    handleMouse({type, button, x}) {
+      if (x !== cache?.clearX || button !== 'left') {
+        return;
+      }
+
+      if (type === 'click') {
+        onClear();
+      }
+
+      return {handled: true, render: false};
+    },
+  };
+
   let pressed: {path: string; x: number; y: number} | undefined;
 
   const body: Component = {
@@ -149,13 +157,11 @@ const splitLayout = (original: VStack, side: Component, hasFiles: () => boolean)
   side.render = (): string[] => [];
   const split = new HStack([{component: chat, basis: 0, grow: 1}]);
 
-  for (const basis of widths) {
-    split.addChild(side, {
-      basis,
-      shrink: 0,
-      visible: ({width, height}) => hasFiles() && size(width, height) === basis,
-    });
-  }
+  split.addChild(side, {
+    basis: 34,
+    shrink: 0,
+    visible: ({width, height}) => hasFiles() && fits(width, height),
+  });
 
   split.render = (width): string[] => original.render(width);
   return split;
@@ -190,6 +196,16 @@ export default (pi: ExtensionAPI): void => {
               await openDiff(ctx, saved, path);
             }
           },
+          async () => {
+            const confirmed = await ctx.ui.confirm(
+              'Clear sidebar?',
+              'Discard saved diffs and start tracking from now. Your files will not change.',
+            );
+
+            if (confirmed) {
+              await changes.clear(ctx);
+            }
+          },
         );
 
         split = splitLayout(original, side, () => files.length > 0);
@@ -206,12 +222,12 @@ export default (pi: ExtensionAPI): void => {
           if (
             split &&
             host.layoutRoot === split &&
-            size(screen.terminal.columns, screen.terminal.rows)
+            fits(screen.terminal.columns, screen.terminal.rows)
           ) {
             return [];
           }
 
-          return [truncateToWidth(theme.fg('dim', ` Changes ${files.length}`), width)];
+          return [truncateToWidth(theme.fg('dim', ` Edits ${files.length}`), width)];
         },
         dispose(): void {
           if (split && isViewportTUI(screen) && host.layoutRoot === split) {

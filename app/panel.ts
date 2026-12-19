@@ -19,6 +19,7 @@ export interface Panel {
   width: number;
   height: number;
   header: string[];
+  clearX: number;
   body: string[];
   keys: string[];
   diffAt: (x: number, index: number) => string | undefined;
@@ -52,8 +53,16 @@ export const panel = (files: Change[], theme: Theme, width: number, height: numb
   const link = (label: string, path: string): string =>
     hyperlinks && label ? hyperlink(label, pathToFileURL(path).href) : label;
 
+  let removedWidth = 0;
+
+  for (const {counts: stats} of files) {
+    if (stats) {
+      removedWidth = Math.max(removedWidth, `−${stats.removed}`.length);
+    }
+  }
+
   const counts = (a: number, d: number): string =>
-    `${fg('success', `+${a}`)} ${fg('error', `−${d}`)}`;
+    `${fg('success', `+${a}`)} ${fg('error', `−${d}`.padStart(removedWidth))}`;
 
   const row = (label: string, right = '', start = end - visibleWidth(right)): string => {
     if (!right || start <= 1) {
@@ -66,11 +75,10 @@ export const panel = (files: Change[], theme: Theme, width: number, height: numb
   const body: string[] = [];
   const keys: string[] = [];
   const starts: number[] = [];
-  let added = 0;
-  let removed = 0;
-  let hasCounts = false;
 
-  for (const [folder, group] of Map.groupBy(files, file => paths.dirname(file.path))) {
+  const folders = Map.groupBy(files, file => paths.dirname(file.path));
+
+  for (const [folder, group] of folders) {
     const short =
       folder === home || folder.startsWith(home + paths.sep)
         ? `~${folder.slice(home.length)}`
@@ -83,14 +91,8 @@ export const panel = (files: Change[], theme: Theme, width: number, height: numb
       const right = stats ? counts(stats.added, stats.removed) : fg('dim', '—');
       const start = end - visibleWidth(right);
 
-      if (stats) {
-        hasCounts = true;
-        added += stats.added;
-        removed += stats.removed;
-
-        if (start > 1) {
-          starts[body.length] = start;
-        }
+      if (stats && start > 1) {
+        starts[body.length] = start;
       }
 
       const name = tail(plain(paths.basename(path)), Math.max(2, start - 3));
@@ -100,8 +102,12 @@ export const panel = (files: Change[], theme: Theme, width: number, height: numb
     }
   }
 
-  const title = theme.bold(fg('warning', `Changes ${files.length}`));
-  const header = [row(title, hasCounts ? counts(added, removed) : '')];
+  const title = theme.bold(fg('warning', 'Edits'));
+  const dirs = `${folders.size} ${folders.size === 1 ? 'dir' : 'dirs'}`;
+  const total = `${files.length} ${files.length === 1 ? 'file' : 'files'}`;
+  const stats = fg('dim', `${dirs} • ${total}`);
+  const heading = row(`${title} ${fg('dim', '×')}`, stats);
+  const clearX = stripTerminalSequences(heading).indexOf('×');
   const blank = ' '.repeat(width);
 
   while (body.length < height - 1) {
@@ -111,5 +117,5 @@ export const panel = (files: Change[], theme: Theme, width: number, height: numb
   const diffAt = (x: number, index: number): string | undefined =>
     x >= (starts[index] ?? end) && x < end ? keys[index] : undefined;
 
-  return {files, width, height, header, body, keys, diffAt};
+  return {files, width, height, header: [heading], clearX, body, keys, diffAt};
 };

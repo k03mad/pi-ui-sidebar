@@ -23,6 +23,7 @@ export interface Change {
 }
 
 interface Tracker {
+  clear: (ctx: ExtensionContext) => Promise<void>;
   original: (path: string) => Promise<string | undefined>;
 }
 
@@ -161,7 +162,6 @@ export const tracker = (pi: ExtensionAPI, update: (files: Change[]) => void): Tr
   const files = new Map<string, Change>();
   const pending = new Map<string, {path: string; before: string | null | undefined}>();
   let store: ReturnType<typeof storage> | undefined;
-  let latest: Change | undefined;
   let dirty = false;
   let warned = false;
 
@@ -182,8 +182,21 @@ export const tracker = (pi: ExtensionAPI, update: (files: Change[]) => void): Tr
       ({kind, counts}) => kind === 'A' || !counts || counts.added || counts.removed,
     );
 
-    visible.reverse();
+    visible.sort(
+      ({path: a}, {path: b}) =>
+        paths.dirname(a).localeCompare(paths.dirname(b)) ||
+        paths.extname(a).localeCompare(paths.extname(b)) ||
+        paths.basename(a).localeCompare(paths.basename(b)),
+    );
+
     update(visible);
+  };
+
+  const reset = (): void => {
+    files.clear();
+    pending.clear();
+    dirty = false;
+    warned = false;
   };
 
   // runs after all session_start handlers, including the one setting PI_SESSION_TEMP
@@ -193,11 +206,7 @@ export const tracker = (pi: ExtensionAPI, update: (files: Change[]) => void): Tr
     }
 
     store = storage(ctx.sessionManager.getSessionId());
-    files.clear();
-    pending.clear();
-    latest = undefined;
-    dirty = false;
-    warned = false;
+    reset();
     const roots = tempRoots();
 
     try {
@@ -218,7 +227,6 @@ export const tracker = (pi: ExtensionAPI, update: (files: Change[]) => void): Tr
         }
 
         files.set(row.path, row);
-        latest = row;
       }
     } catch {
       warn(ctx);
@@ -271,16 +279,13 @@ export const tracker = (pi: ExtensionAPI, update: (files: Change[]) => void): Tr
 
     if (
       known &&
-      known === latest &&
       known.counts?.added === counts?.added &&
       known.counts?.removed === counts?.removed
     ) {
       return;
     }
 
-    latest = {path, kind, counts};
-    files.delete(path);
-    files.set(path, latest);
+    files.set(path, {path, kind, counts});
     dirty = true;
     refresh();
   });
@@ -306,6 +311,15 @@ export const tracker = (pi: ExtensionAPI, update: (files: Change[]) => void): Tr
   pi.on('session_shutdown', flush);
 
   return {
+    async clear(ctx): Promise<void> {
+      try {
+        await store?.clear();
+        reset();
+        refresh();
+      } catch {
+        warn(ctx);
+      }
+    },
     async original(path): Promise<string | undefined> {
       let saved: string | undefined;
 

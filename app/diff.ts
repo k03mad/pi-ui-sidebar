@@ -12,7 +12,7 @@ interface Command {
 }
 
 // split the trusted template before substituting file paths
-const parseCommand = (value: unknown): Command | undefined => {
+const parseCommand = (value: unknown = defaultCommand): Command | undefined => {
   if (typeof value !== 'string' || value.includes('\0')) {
     return;
   }
@@ -43,13 +43,9 @@ const parseCommand = (value: unknown): Command | undefined => {
 const readCommand = async (): Promise<Command | undefined> => {
   try {
     const raw = await readFile(path.join(getAgentDir(), 'ext-config.json'), 'utf8');
-    const value = JSON.parse(raw)['ui-sidebar']?.diffCommand;
-
-    return parseCommand(value === undefined ? defaultCommand : value);
+    return parseCommand(JSON.parse(raw)['ui-sidebar']?.diffCommand);
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'ENOENT'
-      ? parseCommand(defaultCommand)
-      : undefined;
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? parseCommand() : undefined;
   }
 };
 

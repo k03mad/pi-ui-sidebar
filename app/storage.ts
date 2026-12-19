@@ -10,6 +10,7 @@ const exclusive = {flag: 'wx', mode: 0o600};
 
 interface Storage {
   load: () => Promise<Change[]>;
+  clear: () => Promise<void>;
   save: (rows: Change[]) => Promise<void>;
   original: (file: string, text?: string) => Promise<string>;
 }
@@ -81,6 +82,11 @@ export const storage = (session: string): Storage => {
 
         throw err;
       }
+    },
+    async clear(): Promise<void> {
+      await check(true);
+      await rm(index, {force: true});
+      await rm(originals, {recursive: true, force: true});
     },
     async save(rows): Promise<void> {
       await check(true);

@@ -21,9 +21,12 @@ pi install npm:@k03mad/pi-ui-sidebar
 
 ## Usage
 
-The sidebar appears after a successful `edit` or `write`. Use fullscreen mode with at least 100 columns and 16 rows. Smaller terminals and regular mode show a file count instead.
+The sidebar appears after a successful `edit` or `write`. Use fullscreen mode with at least 114 columns and 16 rows. Smaller terminals and regular mode show a file count instead.
+
+Directories are sorted alphabetically by path. Within each directory, files are sorted by extension, then by name. Files without an extension come first.
 
 - Click a file or directory to open it in terminals that support links. Click the line counts to compare the original and current file in your editor.
+- Click × next to **Edits** and confirm to discard saved diffs and start tracking from the next edit. This does not change your files.
 - Use `/sidebar` to toggle the panel, or `/sidebar on` and `/sidebar off` to set its visibility. Hiding the panel does not stop tracking.
 
 Counts are relative to the first tracked change, not the last commit. Shell commands and temporary files are not tracked. Pi stores the file list and original text snapshots under `$PI_SESSION_TEMP/pi-ui-sidebar` or in a per-session directory under the system temp folder. Clearing that data resets the history.
