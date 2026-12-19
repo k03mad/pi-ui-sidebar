@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.2]
+
+### Changed
+
+- Updated `diff` to 9.0.0 and refreshed development dependencies.
+
 ## [0.1.1]
 
 ### Changed
