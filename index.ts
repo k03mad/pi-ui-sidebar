@@ -27,7 +27,7 @@ const column = (
   files: () => History,
   onCompare: (path: string) => void,
   onClear: (section: Section) => void,
-): Component => {
+): {side: Component; restoreImageRows: (frame: string[]) => void} => {
   let cache: Panel | undefined;
 
   const invalidate = (): void => {
@@ -123,10 +123,22 @@ const column = (
     return {handled: true, render: false};
   };
 
-  return side;
+  // Pi leaves the sidebar cells space-padded on Kitty image rows
+  const restoreImageRows = (frame: string[]): void => {
+    for (const [row, line] of frame.entries()) {
+      if (cache && line.includes('\u001B_G') && line.endsWith(' '.repeat(cache.width))) {
+        const text = cache.body[scroll.scrollTop + row];
+        frame[row] = text ? line.slice(0, -cache.width) + text : line;
+      }
+    }
+  };
+
+  return {side, restoreImageRows};
 };
 
-const splitLayout = (original: VStack, side: Component, hasFiles: () => boolean): HStack => {
+type Visible = (width: number, height: number) => boolean;
+
+const splitLayout = (original: VStack, side: Component, visible: Visible): HStack => {
   // HStack measures even stretched children. Skip the redundant transcript and list renders
   const chat = new VStack([{component: original, basis: 0, grow: 1}]);
   chat.render = (): string[] => [];
@@ -136,7 +148,7 @@ const splitLayout = (original: VStack, side: Component, hasFiles: () => boolean)
   split.addChild(side, {
     basis: 34,
     shrink: 0,
-    visible: ({width, height}) => hasFiles() && width >= 114 && height >= 16,
+    visible: ({width, height}) => visible(width, height),
   });
 
   split.render = (width): string[] => original.render(width);
@@ -159,13 +171,19 @@ export default (pi: ExtensionAPI): void => {
 
     ctx.ui.setWidget(widget, (screen, theme) => {
       tui = screen;
-      // Pi exposes setLayoutRoot but no public getter; only wrap a known fullscreen root
-      const host = screen as TUI & {layoutRoot?: Component};
-      const original = host.layoutRoot;
+
+      // Pi exposes setLayoutRoot but no public getter or pre-overlay hook
+      const host = screen as TUI & {
+        layoutRoot?: Component;
+        compositeOverlays?: (lines: string[], width: number, height: number) => string[];
+      };
+
+      const {layoutRoot: original, compositeOverlays} = host;
+      let paint: typeof compositeOverlays;
       let split: HStack | undefined;
 
       if (isViewportTUI(screen) && original instanceof VStack) {
-        const side = column(
+        const {side, restoreImageRows} = column(
           screen,
           theme,
           marker,
@@ -180,14 +198,33 @@ export default (pi: ExtensionAPI): void => {
           section => changes.clear(ctx, section),
         );
 
-        split = splitLayout(original, side, () => files.edits.length + files.reads.length > 0);
+        const visible: Visible = (width, height) =>
+          width >= 114 && height >= 16 && files.edits.length + files.reads.length > 0;
+
+        split = splitLayout(original, side, visible);
         screen.setLayoutRoot(split);
+
+        if (compositeOverlays) {
+          paint = (lines, width, height): string[] => {
+            if (host.layoutRoot === split && visible(width, height)) {
+              restoreImageRows(lines);
+            }
+
+            return compositeOverlays.call(host, lines, width, height);
+          };
+
+          host.compositeOverlays = paint;
+        }
       }
 
       return {
         invalidate: noop,
         render: (): string[] => [],
         dispose(): void {
+          if (paint && compositeOverlays && host.compositeOverlays === paint) {
+            host.compositeOverlays = compositeOverlays;
+          }
+
           if (split && isViewportTUI(screen) && host.layoutRoot === split) {
             screen.setLayoutRoot(original);
           }

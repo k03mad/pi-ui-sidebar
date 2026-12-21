@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.2]
+
+### Fixed
+
+- Images in the chat no longer leave a blank row in the sidebar.
+
 ## [0.5.1]
 
 ### Fixed
