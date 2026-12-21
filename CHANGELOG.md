@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0]
+
+### Added
+
+- **Reads** lists files Pi reads with `read`. Files already shown in **Edits** stay hidden from **Reads** until you clear or revert the edits.
+- Both sections are enabled by default. Set `ui-sidebar.edits` or `ui-sidebar.reads` to `false` to disable tracking for that section.
+
+### Changed
+
+- Both sections and their headings scroll together.
+- Click × to clear one section or run `/sidebar clear` to clear both histories.
+
 ## [0.4.0]
 
 ### Changed

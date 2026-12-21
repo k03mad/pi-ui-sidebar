@@ -7,9 +7,9 @@
 
 # [Pi UI Sidebar](https://pi.dev/packages/@k03mad/pi-ui-sidebar)
 
-Track files changed by [Pi](https://pi.dev)’s `edit` and `write` tools in the current session.
+Track files [Pi](https://pi.dev) reads and changes with `read`, `edit` and `write` in the current session.
 
-![Pi showing the files changed for a shopping cart feature alongside the conversation](https://raw.githubusercontent.com/k03mad/pi-ui-sidebar/master/screenshot.svg)
+![Pi showing files read and changed for a shopping cart feature alongside the conversation](https://raw.githubusercontent.com/k03mad/pi-ui-sidebar/master/screenshot.svg)
 
 ## Install
 
@@ -19,27 +19,29 @@ pi install npm:@k03mad/pi-ui-sidebar
 
 ## Usage
 
-The sidebar appears after the first successful edit in fullscreen mode with at least 114 columns and 16 rows.
+The sidebar appears after the first successful read or change in fullscreen mode with at least 114 columns and 16 rows. Files listed in **Edits** are hidden from **Reads** until you clear or revert the edits.
 
 - Click a file or directory to open it in terminals that support links. Click the line counts to compare the original and current file in your editor.
-- Run `/sidebar clear` or click × next to **Edits** to clear the sidebar’s edit history immediately. Tracking restarts with the next edit. Your files do not change.
+- Click × to clear one section or run `/sidebar clear` to clear both histories. Your files do not change.
 - Use `/sidebar` to toggle the panel, or `/sidebar on` and `/sidebar off` to set its visibility. Hiding the panel does not stop tracking.
 
-Line counts compare each file with its contents before the first tracked change. The sidebar ignores temporary files and changes made through `bash`. Pi stores the file list and original text snapshots under `$PI_SESSION_TEMP/pi-ui-sidebar` or in a per-session directory under the system temp folder.
+Line counts compare each file with its contents before the first tracked change. The sidebar ignores temporary files and `bash` commands. Pi stores the file list and original text snapshots under `$PI_SESSION_TEMP/pi-ui-sidebar` or in a per-session directory under the system temp folder.
 
 ## Configuration
 
-Both settings are optional in `~/.pi/agent/ext-config.json`:
+All settings are optional in `~/.pi/agent/ext-config.json`:
 
 ```json
 {
   "ui-sidebar": {
+    "edits": true,
+    "reads": true,
     "marker": "",
     "diffCommand": "code --diff {original} {current}"
   }
 }
 ```
 
-`marker` sets the prefix for each file name. Run `/sidebar off` then `/sidebar on` to apply it.
+Set `edits` or `reads` to `false` to disable tracking for that section. `marker` sets the prefix for each file name. Run `/sidebar off` then `/sidebar on` to apply these settings.
 
 `diffCommand` opens comparisons in VS Code by default. Both placeholders must be separate arguments. The command runs without a shell. Comparisons require UTF-8 text files up to 1 MiB and 12,000 lines.

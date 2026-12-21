@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import type {ExtensionAPI, ExtensionContext} from '@earendil-works/pi-coding-agent';
 import {diffLines} from 'diff';
 
+import type {Config} from './config.ts';
 import {storage} from './storage.ts';
 
 const maxBytes = 1024 * 1024;
@@ -22,8 +23,16 @@ export interface Change {
   counts?: Counts | undefined;
 }
 
+export interface History {
+  edits: Change[];
+  reads: {path: string}[];
+}
+
+export type Section = keyof History;
+
 interface Tracker {
-  clear: (ctx: ExtensionContext) => Promise<void>;
+  configure: (config: Config | undefined) => void;
+  clear: (ctx: ExtensionContext, section?: Section) => Promise<void>;
   original: (path: string) => Promise<string | undefined>;
 }
 
@@ -158,11 +167,19 @@ const compare = (base: string, next: string): Counts | undefined => {
   return {added, removed};
 };
 
-export const tracker = (pi: ExtensionAPI, update: (files: Change[]) => void): Tracker => {
+const byPath = ({path: a}: {path: string}, {path: b}: {path: string}): number =>
+  paths.dirname(a).localeCompare(paths.dirname(b)) ||
+  paths.extname(a).localeCompare(paths.extname(b)) ||
+  paths.basename(a).localeCompare(paths.basename(b));
+
+export const tracker = (pi: ExtensionAPI, update: (files: History) => void): Tracker => {
   const files = new Map<string, Change>();
+  const reads = new Set<string>();
+  const dirty = new Set<Section>();
   const pending = new Map<string, {path: string; before: string | null | undefined}>();
+  let trackEdits = true;
+  let trackReads = true;
   let store: ReturnType<typeof storage> | undefined;
-  let dirty = false;
   let warned = false;
 
   const warn = (ctx: ExtensionContext): void => {
@@ -178,25 +195,21 @@ export const tracker = (pi: ExtensionAPI, update: (files: Change[]) => void): Tr
 
   // retain reverted files in the index so another edit still uses the first original
   const refresh = (): void => {
-    const visible = [...files.values()].filter(
-      ({kind, counts}) => kind === 'A' || !counts || counts.added || counts.removed,
-    );
+    const edits = trackEdits
+      ? [...files.values()].filter(
+          ({kind, counts}) => kind === 'A' || !counts || counts.added || counts.removed,
+        )
+      : [];
 
-    visible.sort(
-      ({path: a}, {path: b}) =>
-        paths.dirname(a).localeCompare(paths.dirname(b)) ||
-        paths.extname(a).localeCompare(paths.extname(b)) ||
-        paths.basename(a).localeCompare(paths.basename(b)),
-    );
+    const edited = new Set(edits.map(file => file.path));
 
-    update(visible);
-  };
+    const visibleReads = trackReads
+      ? [...reads].filter(path => !edited.has(path)).map(path => ({path}))
+      : [];
 
-  const reset = (): void => {
-    files.clear();
-    pending.clear();
-    dirty = false;
-    warned = false;
+    edits.sort(byPath);
+    visibleReads.sort(byPath);
+    update({edits, reads: visibleReads});
   };
 
   // runs after all session_start handlers, including the one setting PI_SESSION_TEMP
@@ -206,11 +219,15 @@ export const tracker = (pi: ExtensionAPI, update: (files: Change[]) => void): Tr
     }
 
     store = storage(ctx.sessionManager.getSessionId());
-    reset();
+    files.clear();
+    reads.clear();
+    pending.clear();
+    dirty.clear();
+    warned = false;
     const roots = tempRoots();
 
     try {
-      for (const row of await store.load()) {
+      for (const row of await store.edits.load()) {
         if (!row?.path || target(row.path, ctx.cwd, roots) !== row.path) {
           continue;
         }
@@ -232,11 +249,21 @@ export const tracker = (pi: ExtensionAPI, update: (files: Change[]) => void): Tr
       warn(ctx);
     }
 
+    try {
+      for (const path of await store.reads.load()) {
+        if (typeof path === 'string' && target(path, ctx.cwd, roots) === path) {
+          reads.add(path);
+        }
+      }
+    } catch {
+      warn(ctx);
+    }
+
     refresh();
   });
 
   pi.on('tool_call', async (event, ctx) => {
-    if (!store || (event.toolName !== 'edit' && event.toolName !== 'write')) {
+    if (!store || !trackEdits || (event.toolName !== 'edit' && event.toolName !== 'write')) {
       return;
     }
 
@@ -251,10 +278,26 @@ export const tracker = (pi: ExtensionAPI, update: (files: Change[]) => void): Tr
   });
 
   pi.on('tool_result', async (event, ctx) => {
+    if (!store || event.isError) {
+      return;
+    }
+
+    if (trackReads && event.toolName === 'read') {
+      const path = target(event.input['path'], ctx.cwd);
+
+      if (path && !reads.has(path)) {
+        reads.add(path);
+        dirty.add('reads');
+        refresh();
+      }
+
+      return;
+    }
+
     const call = pending.get(event.toolCallId);
     pending.delete(event.toolCallId);
 
-    if (!store || !call || event.isError) {
+    if (!call) {
       return;
     }
 
@@ -286,7 +329,7 @@ export const tracker = (pi: ExtensionAPI, update: (files: Change[]) => void): Tr
     }
 
     files.set(path, {path, kind, counts});
-    dirty = true;
+    dirty.add('edits');
     refresh();
   });
 
@@ -295,15 +338,20 @@ export const tracker = (pi: ExtensionAPI, update: (files: Change[]) => void): Tr
   });
 
   const flush = async (_: unknown, ctx: ExtensionContext): Promise<void> => {
-    if (!dirty || !store) {
+    if (!store) {
       return;
     }
 
-    try {
-      await store.save([...files.values()]);
-      dirty = false;
-    } catch {
-      warn(ctx);
+    for (const section of dirty) {
+      try {
+        await (section === 'edits'
+          ? store.edits.save([...files.values()])
+          : store.reads.save([...reads]));
+
+        dirty.delete(section);
+      } catch {
+        warn(ctx);
+      }
     }
   };
 
@@ -311,14 +359,33 @@ export const tracker = (pi: ExtensionAPI, update: (files: Change[]) => void): Tr
   pi.on('session_shutdown', flush);
 
   return {
-    async clear(ctx): Promise<void> {
-      try {
-        await store?.clear();
-        reset();
-        refresh();
-      } catch {
-        warn(ctx);
+    configure(config): void {
+      trackEdits = config?.edits !== false;
+      trackReads = config?.reads !== false;
+      refresh();
+    },
+    async clear(ctx, section): Promise<void> {
+      for (const key of ['edits', 'reads'] as const) {
+        if (section && section !== key) {
+          continue;
+        }
+
+        try {
+          await store?.[key].clear();
+          dirty.delete(key);
+
+          if (key === 'edits') {
+            files.clear();
+            pending.clear();
+          } else {
+            reads.clear();
+          }
+        } catch {
+          warn(ctx);
+        }
       }
+
+      refresh();
     },
     async original(path): Promise<string | undefined> {
       let saved: string | undefined;

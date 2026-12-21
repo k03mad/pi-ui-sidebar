@@ -8,10 +8,15 @@ import type {Change} from './changes.ts';
 const missing = (err: unknown): boolean => (err as NodeJS.ErrnoException).code === 'ENOENT';
 const exclusive = {flag: 'wx', mode: 0o600};
 
-interface Storage {
-  load: () => Promise<Change[]>;
+interface Index<T> {
+  load: () => Promise<T[]>;
   clear: () => Promise<void>;
-  save: (rows: Change[]) => Promise<void>;
+  save: (rows: T[]) => Promise<void>;
+}
+
+interface Storage {
+  edits: Index<Change>;
+  reads: Index<string>;
   original: (file: string, text?: string) => Promise<string>;
 }
 
@@ -43,7 +48,6 @@ export const storage = (session: string): Storage => {
   const root = path.join(managed ?? tmpdir(), 'pi-ui-sidebar');
   const id = /^[a-z0-9_-]+$/i.test(session) ? session : hash('sha256', session);
   const dir = managed ? root : path.join(root, id);
-  const index = path.join(dir, 'changes.json');
   const originals = path.join(dir, 'originals');
 
   const check = async (create: boolean): Promise<void> => {
@@ -58,17 +62,17 @@ export const storage = (session: string): Storage => {
     }
   };
 
-  return {
-    async load(): Promise<Change[]> {
+  const index = <T>(file: string, snapshots?: string): Index<T> => ({
+    async load(): Promise<T[]> {
       try {
         await check(false);
-        const stat = await lstat(index);
+        const stat = await lstat(file);
 
         if (!stat.isFile()) {
           throw new Error('Invalid sidebar index');
         }
 
-        const rows = JSON.parse(await readFile(index, 'utf8'));
+        const rows = JSON.parse(await readFile(file, 'utf8'));
 
         if (!Array.isArray(rows)) {
           throw new TypeError('Invalid sidebar index');
@@ -85,8 +89,11 @@ export const storage = (session: string): Storage => {
     },
     async clear(): Promise<void> {
       await check(true);
-      await rm(index, {force: true});
-      await rm(originals, {recursive: true, force: true});
+      await rm(file, {force: true});
+
+      if (snapshots) {
+        await rm(snapshots, {recursive: true, force: true});
+      }
     },
     async save(rows): Promise<void> {
       await check(true);
@@ -94,12 +101,17 @@ export const storage = (session: string): Storage => {
 
       try {
         await writeFile(staging, JSON.stringify(rows), exclusive);
-        await rename(staging, index);
+        await rename(staging, file);
       } catch (err) {
         await rm(staging, {force: true});
         throw err;
       }
     },
+  });
+
+  return {
+    edits: index(path.join(dir, 'changes.json'), originals),
+    reads: index(path.join(dir, 'reads.json')),
     async original(file, text): Promise<string> {
       const folder = path.join(originals, hash('sha256', file));
       const saved = path.join(folder, path.basename(file));

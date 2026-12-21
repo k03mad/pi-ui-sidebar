@@ -9,7 +9,7 @@ import {
   VStack,
 } from '@earendil-works/pi-tui';
 
-import {type Change, tracker} from './app/changes.ts';
+import {type History, type Section, tracker} from './app/changes.ts';
 import {openComparison} from './app/compare.ts';
 import {readConfig} from './app/config.ts';
 import {panel, type Panel} from './app/panel.ts';
@@ -24,9 +24,9 @@ const column = (
   screen: TUI,
   theme: Theme,
   marker: string,
-  files: () => Change[],
+  files: () => History,
   onCompare: (path: string) => void,
-  onClear: () => void,
+  onClear: (section: Section) => void,
 ): Component => {
   let cache: Panel | undefined;
 
@@ -45,53 +45,31 @@ const column = (
     return cache;
   };
 
-  const header: Component = {
-    invalidate,
-    render: width => lines(width).header,
-    handleMouse({type, button, x}) {
-      if (x !== cache?.clearX || button !== 'left') {
-        return;
-      }
-
-      if (type === 'click') {
-        onClear();
-      }
-
-      return {handled: true, render: false};
-    },
-  };
-
-  let pressed: {path: string; x: number; y: number} | undefined;
-
   const body: Component = {
     invalidate,
     render: width => lines(width).body,
     // Pi gives the body content coordinates, including the scroll offset
     handleMouse({type, button, x, y}) {
-      if (type === 'move') {
+      if (button !== 'left' || (type !== 'press' && type !== 'click')) {
         return;
       }
 
-      const from = pressed;
-      pressed = undefined;
-
-      if (type !== 'press' && type !== 'release') {
-        return;
-      }
-
+      const section = cache?.clearAt(x, y);
       const path = cache?.fileAtCounts(x, y);
 
-      if (!path) {
+      if (!section && !path) {
         return;
       }
 
-      if (type === 'press' && button === 'left') {
-        pressed = {path, x, y};
+      if (type === 'click') {
+        if (section) {
+          onClear(section);
+        } else if (path) {
+          onCompare(path);
+        }
       }
 
-      if (type === 'release' && from?.path === path && from.x === x && from.y === y) {
-        onCompare(path);
-      }
+      return {handled: true, render: false};
     },
   };
 
@@ -130,11 +108,9 @@ const column = (
       event.type === 'press' && event.button === 'left' ? {handled: true} : undefined,
   };
 
-  const list = new VStack([header, {component: scroll, basis: 0, grow: 1}]);
-
   const side: Component = new HStack([
     {component: gap, basis: 2, shrink: 0},
-    {component: list, basis: 0, grow: 1},
+    {component: scroll, basis: 0, grow: 1},
   ]);
 
   // Pi forwards leftover wheel motion to the chat even with overscroll: contain
@@ -169,7 +145,7 @@ const splitLayout = (original: VStack, side: Component, hasFiles: () => boolean)
 
 export default (pi: ExtensionAPI): void => {
   let tui: TUI | undefined;
-  let files: Change[] = [];
+  let files: History = {edits: [], reads: []};
 
   const changes = tracker(pi, next => {
     files = next;
@@ -178,6 +154,7 @@ export default (pi: ExtensionAPI): void => {
 
   const mount = async (ctx: ExtensionContext): Promise<void> => {
     const config = await readConfig();
+    changes.configure(config);
     const marker = typeof config?.marker === 'string' ? config.marker : '';
 
     ctx.ui.setWidget(widget, (screen, theme) => {
@@ -200,10 +177,10 @@ export default (pi: ExtensionAPI): void => {
               await openComparison(ctx, saved, path);
             }
           },
-          () => changes.clear(ctx),
+          section => changes.clear(ctx, section),
         );
 
-        split = splitLayout(original, side, () => files.length > 0);
+        split = splitLayout(original, side, () => files.edits.length + files.reads.length > 0);
         screen.setLayoutRoot(split);
       }
 
@@ -234,7 +211,7 @@ export default (pi: ExtensionAPI): void => {
   });
 
   pi.registerCommand('sidebar', {
-    description: 'Toggle the sidebar or clear the edit history (on/off/clear)',
+    description: 'Toggle the sidebar or clear edit and read history (on/off/clear)',
     handler: async (args, ctx) => {
       if (ctx.mode !== 'tui') {
         return;
