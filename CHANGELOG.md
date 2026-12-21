@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.1]
+
+### Fixed
+
+- The sidebar now tracks the same files as Pi 1.11.0 when paths start with `@` or contain Unicode spaces.
+
 ## [0.5.0]
 
 ### Added

@@ -1,9 +1,14 @@
 import {lstat, readFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
 import {homedir, tmpdir} from 'node:os';
 import paths from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import type {ExtensionAPI, ExtensionContext} from '@earendil-works/pi-coding-agent';
+import {
+  type ExtensionAPI,
+  type ExtensionContext,
+  getPackageDir,
+} from '@earendil-works/pi-coding-agent';
 import {diffLines} from 'diff';
 
 import type {Config} from './config.ts';
@@ -73,30 +78,65 @@ const tempRoots = (): Set<string> => {
   return roots;
 };
 
-const target = (value: unknown, cwd: string, roots = tempRoots()): string | undefined => {
+interface Candidate {
+  absolutePath: string;
+}
+
+interface ToolPaths {
+  resolveToCwd: (file: string, cwd: string) => string;
+  readCandidates: (file: string, cwd: string) => Candidate[];
+  findExisting: (candidates: Candidate[], probe: typeof lstat) => Promise<{candidate: Candidate}>;
+}
+
+const {resolveToCwd, readCandidates, findExisting} = ((): Partial<ToolPaths> => {
+  try {
+    const load = createRequire(paths.join(getPackageDir(), 'package.json'));
+    return load('./dist/core/tools/path-utils.js') as Partial<ToolPaths>;
+  } catch {
+    // bundled hosts may not expose internal modules
+    return {};
+  }
+})();
+
+const tracked = (path: unknown, roots: Set<string>): path is string => {
+  if (typeof path !== 'string' || !paths.isAbsolute(path) || paths.resolve(path) !== path) {
+    return false;
+  }
+
+  const key = pathKey(path);
+
+  for (const root of roots) {
+    if (key === root || key.startsWith(root + paths.sep)) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const target = async (value: unknown, cwd: string, tool: string): Promise<string | undefined> => {
   if (typeof value !== 'string' || !value) {
     return;
   }
 
   try {
-    const name = value
-      .replace(/^@/, '')
-      .replaceAll(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/gu, ' ');
+    let path: string;
 
-    const path = paths.resolve(
-      cwd,
-      name.startsWith('file://') ? fileURLToPath(name) : name.replace(/^~(?=\/|$)/, homedir()),
-    );
+    if (tool !== 'write' && readCandidates && findExisting) {
+      // use Pi's spelling order and async probes, including on network mounts
+      const result = await findExisting(readCandidates(value, cwd), lstat);
+      path = result.candidate.absolutePath;
+    } else if (resolveToCwd) {
+      path = resolveToCwd(value, cwd);
+    } else {
+      const file = value.startsWith('file://')
+        ? fileURLToPath(value)
+        : value.replace(/^~(?=\/|$)/, homedir());
 
-    const key = pathKey(path);
-
-    for (const root of roots) {
-      if (key === root || key.startsWith(root + paths.sep)) {
-        return;
-      }
+      path = paths.resolve(cwd, file);
     }
 
-    return path;
+    return tracked(path, tempRoots()) ? path : undefined;
   } catch {
     return undefined;
   }
@@ -228,7 +268,7 @@ export const tracker = (pi: ExtensionAPI, update: (files: History) => void): Tra
 
     try {
       for (const row of await store.edits.load()) {
-        if (!row?.path || target(row.path, ctx.cwd, roots) !== row.path) {
+        if (!tracked(row?.path, roots)) {
           continue;
         }
 
@@ -251,7 +291,7 @@ export const tracker = (pi: ExtensionAPI, update: (files: History) => void): Tra
 
     try {
       for (const path of await store.reads.load()) {
-        if (typeof path === 'string' && target(path, ctx.cwd, roots) === path) {
+        if (tracked(path, roots)) {
           reads.add(path);
         }
       }
@@ -267,7 +307,7 @@ export const tracker = (pi: ExtensionAPI, update: (files: History) => void): Tra
       return;
     }
 
-    const path = target(event.input.path, ctx.cwd);
+    const path = await target(event.input.path, ctx.cwd, event.toolName);
 
     if (!path) {
       return;
@@ -283,7 +323,7 @@ export const tracker = (pi: ExtensionAPI, update: (files: History) => void): Tra
     }
 
     if (trackReads && event.toolName === 'read') {
-      const path = target(event.input['path'], ctx.cwd);
+      const path = await target(event.input['path'], ctx.cwd, event.toolName);
 
       if (path && !reads.has(path)) {
         reads.add(path);
