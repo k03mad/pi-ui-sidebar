@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.3]
+
+### Fixed
+
+- Chat images no longer disappear when you scroll their top edge out of view with the sidebar open.
+
 ## [0.5.2]
 
 ### Fixed

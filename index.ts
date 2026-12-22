@@ -12,6 +12,7 @@ import {
 import {type History, type Section, tracker} from './app/changes.ts';
 import {openComparison} from './app/compare.ts';
 import {readConfig} from './app/config.ts';
+import {restoreImages} from './app/images.ts';
 import {panel, type Panel} from './app/panel.ts';
 
 const widget = 'pi-ui-sidebar';
@@ -27,7 +28,7 @@ const column = (
   files: () => History,
   onCompare: (path: string) => void,
   onClear: (section: Section) => void,
-): {side: Component; restoreImageRows: (frame: string[]) => void} => {
+): {side: Component; scroll: ScrollView; getPanel: () => Panel | undefined} => {
   let cache: Panel | undefined;
 
   const invalidate = (): void => {
@@ -123,17 +124,7 @@ const column = (
     return {handled: true, render: false};
   };
 
-  // Pi leaves the sidebar cells space-padded on Kitty image rows
-  const restoreImageRows = (frame: string[]): void => {
-    for (const [row, line] of frame.entries()) {
-      if (cache && line.includes('\u001B_G') && line.endsWith(' '.repeat(cache.width))) {
-        const text = cache.body[scroll.scrollTop + row];
-        frame[row] = text ? line.slice(0, -cache.width) + text : line;
-      }
-    }
-  };
-
-  return {side, restoreImageRows};
+  return {side, scroll, getPanel: () => cache};
 };
 
 type Visible = (width: number, height: number) => boolean;
@@ -172,18 +163,14 @@ export default (pi: ExtensionAPI): void => {
     ctx.ui.setWidget(widget, (screen, theme) => {
       tui = screen;
 
-      // Pi exposes setLayoutRoot but no public getter or pre-overlay hook
-      const host = screen as TUI & {
-        layoutRoot?: Component;
-        compositeOverlays?: (lines: string[], width: number, height: number) => string[];
-      };
-
-      const {layoutRoot: original, compositeOverlays} = host;
-      let paint: typeof compositeOverlays;
+      // Pi exposes setLayoutRoot but no public getter
+      const host = screen as TUI & {layoutRoot?: Component};
+      const original = host.layoutRoot;
+      let detachImages: (() => void) | undefined;
       let split: HStack | undefined;
 
       if (isViewportTUI(screen) && original instanceof VStack) {
-        const {side, restoreImageRows} = column(
+        const {side, scroll, getPanel} = column(
           screen,
           theme,
           marker,
@@ -204,26 +191,14 @@ export default (pi: ExtensionAPI): void => {
         split = splitLayout(original, side, visible);
         screen.setLayoutRoot(split);
 
-        if (compositeOverlays) {
-          paint = (lines, width, height): string[] => {
-            if (host.layoutRoot === split && visible(width, height)) {
-              restoreImageRows(lines);
-            }
-
-            return compositeOverlays.call(host, lines, width, height);
-          };
-
-          host.compositeOverlays = paint;
-        }
+        detachImages = restoreImages(screen, split, scroll, getPanel);
       }
 
       return {
         invalidate: noop,
         render: (): string[] => [],
         dispose(): void {
-          if (paint && compositeOverlays && host.compositeOverlays === paint) {
-            host.compositeOverlays = compositeOverlays;
-          }
+          detachImages?.();
 
           if (split && isViewportTUI(screen) && host.layoutRoot === split) {
             screen.setLayoutRoot(original);
