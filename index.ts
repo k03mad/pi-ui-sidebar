@@ -158,7 +158,17 @@ export default (pi: ExtensionAPI): void => {
   const mount = async (ctx: ExtensionContext): Promise<void> => {
     const config = await readConfig();
     changes.configure(config);
-    const marker = typeof config?.marker === 'string' ? config.marker : '';
+
+    if (!config) {
+      ctx.ui.notify(
+        'ui-sidebar: Cannot read settings. Tracking disabled. Fix ext-config.json and run /sidebar on.',
+        'warning',
+      );
+
+      return;
+    }
+
+    const marker = typeof config.marker === 'string' ? config.marker : '';
 
     ctx.ui.setWidget(widget, (screen, theme) => {
       tui = screen;

@@ -343,18 +343,35 @@ export const tracker = (pi: ExtensionAPI, update: (files: History) => void): Tra
 
     const {path, before} = call;
     const known = files.get(path);
-    const kind = known?.kind ?? (before === null && event.toolName === 'write' ? 'A' : 'M');
+    let kind = known?.kind ?? (before === null && event.toolName === 'write' ? 'A' : 'M');
     let base = kind === 'A' ? '' : before;
     const after = await snapshot(path);
+    let reuseOriginal = known?.kind === 'M';
 
-    try {
-      if (!known && typeof base === 'string' && typeof after === 'string') {
+    if (!known && typeof base === 'string' && typeof after === 'string') {
+      try {
         await store.original(path, base);
-      } else if (known && kind === 'M') {
-        base = await snapshot(await store.original(path));
+      } catch (err) {
+        // the session may have stopped before turn_end saved the index
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
+          reuseOriginal = true;
+        } else {
+          warn(ctx);
+        }
       }
-    } catch {
-      warn(ctx);
+    }
+
+    if (reuseOriginal) {
+      try {
+        base = await snapshot(await store.original(path));
+
+        if (base) {
+          kind = 'M';
+        }
+      } catch {
+        base = undefined;
+        warn(ctx);
+      }
     }
 
     const counts =
@@ -400,8 +417,13 @@ export const tracker = (pi: ExtensionAPI, update: (files: History) => void): Tra
 
   return {
     configure(config): void {
-      trackEdits = config?.edits !== false;
-      trackReads = config?.reads !== false;
+      trackEdits = config !== undefined && config.edits !== false;
+      trackReads = config !== undefined && config.reads !== false;
+
+      if (!trackEdits) {
+        pending.clear();
+      }
+
       refresh();
     },
     async clear(ctx, section): Promise<void> {

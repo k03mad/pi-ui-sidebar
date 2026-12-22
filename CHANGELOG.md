@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.4]
+
+### Fixed
+
+- The sidebar warns and disables tracking when settings are unreadable or invalid. After fixing `ext-config.json`, run `/sidebar on` to resume tracking.
+- After an interrupted session, line counts now use the same saved original as the editor diff even if the change index was not saved.
+
 ## [0.5.3]
 
 ### Fixed
