@@ -17,9 +17,13 @@ test('parses quoted templates before inserting paths, reports errors and never l
   await writeFile(current, 'x');
   const notify = t.mock.fn();
   const ctx = {ui: {notify}} as unknown as ExtensionContext;
-  const child = new childProcess.ChildProcess();
-  t.mock.method(child, 'unref', t.mock.fn());
-  const spawn = t.mock.method(childProcess, 'spawn', () => child);
+
+  const spawn = t.mock.method(childProcess, 'spawn', () => {
+    const child = new childProcess.ChildProcess();
+    t.mock.method(child, 'unref', t.mock.fn());
+    return child;
+  });
+
   syncBuiltinESMExports();
 
   t.after(() => {
@@ -50,15 +54,32 @@ test('parses quoted templates before inserting paths, reports errors and never l
     ['--diff', '', '', 'before file', current],
   ]);
 
-  child.emit('exit', 0);
+  const options = spawn.mock.calls[0]?.arguments[2] as childProcess.SpawnOptions | undefined;
+  assert.ok(!options?.shell);
+  notify.mock.resetCalls();
+  spawn.mock.calls[0]?.result?.emit('exit', 0);
+  assert.equal(notify.mock.callCount(), 0);
   await openComparison(ctx, 'before file', current);
-  child.emit('exit', 1);
-  assert.equal(notify.mock.calls.at(-1)?.arguments[1], 'error');
+  spawn.mock.calls[1]?.result?.emit('exit', 1);
+  assert.equal(notify.mock.callCount(), 1);
+  await openComparison(ctx, 'before file', current);
+
+  spawn.mock.calls[2]?.result?.emit(
+    'error',
+    Object.assign(new Error('not found'), {code: 'ENOENT'}),
+  );
+
+  assert.equal(notify.mock.callCount(), 2);
 
   spawn.mock.mockImplementationOnce(() => {
     throw new Error('spawn');
   });
 
   await openComparison(ctx, 'before file', current);
-  assert.match(notify.mock.calls.at(-1)?.arguments[0], /Cannot compare/u);
+  assert.equal(notify.mock.callCount(), 3);
+
+  for (const call of notify.mock.calls) {
+    assert.match(call.arguments[0], /Cannot compare/u);
+    assert.equal(call.arguments[1], 'error');
+  }
 });

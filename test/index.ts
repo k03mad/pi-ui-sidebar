@@ -120,6 +120,16 @@ test('toggles the viewport split, preserves the scroll anchor and clears history
   body.render(32);
   scroll.updateLayout(rows.length, 16, t.mock.fn());
   assert.equal(scroll.scrollTop, 2);
+  const anchor = rows.findIndex(row => row.includes('r10'));
+  assert.ok(anchor > 0);
+  scroll.scrollTo(anchor);
+  assert.equal(scroll.scrollTop, anchor);
+  await store.edits.save([...(await store.edits.load()), {path: '/project/b', kind: 'A'}]);
+  await dispatch('resources_discover');
+  const updated = body.render(32);
+  scroll.updateLayout(updated.length, 16, t.mock.fn());
+  assert.equal(scroll.scrollTop, anchor + 1);
+  assert.equal(updated[scroll.scrollTop], rows[anchor]);
   const redraws = request.mock.callCount();
   assert.ok(mouse(body, 'click', 6, 0));
   await t.waitFor(() => assert.ok(request.mock.callCount() > redraws));

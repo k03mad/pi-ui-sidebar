@@ -173,7 +173,17 @@ test('keeps modified files visible without counts when the diff exceeds its time
 test('ignores temp paths, interrupted and failed calls, and avoids unsafe comparisons', async t => {
   const {root, ctx, history, dispatch, changes, change, tool} = await fixture(t);
   await dispatch('resources_discover');
-  await dispatch('tool_result', {isError: true});
+  await writeFile(path.join(root, 'existing'), 'unchanged');
+  await dispatch('tool_result', {...tool('read', 'existing'), isError: true});
+  const failed = tool('write', 'failed');
+  await dispatch('tool_call', failed);
+  await dispatch('tool_result', {...failed, isError: true});
+  assert.deepEqual(history(), {edits: [], reads: []});
+  await dispatch('tool_execution_end', failed);
+  await dispatch('turn_end');
+  const store = storage('id');
+  assert.deepEqual(await store.edits.load(), []);
+  assert.deepEqual(await store.reads.load(), []);
   await dispatch('tool_call', tool('read', ''));
   await dispatch('tool_call', tool('write', ''));
   await dispatch('tool_call', tool('write', root));
