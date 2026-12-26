@@ -29,16 +29,21 @@ test('crops scrolled Kitty images without corrupting chunks and repaints padded 
   ]);
 
   assert.equal(restoreImages(new TuiMainScreen(terminal), split, scroll, panel), undefined);
+
   const detach = restoreImages(screen, split, scroll, panel);
+
   assert.ok(detach);
+
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAI';
   const header = '\u001B_Ga=T,f=100,q=2,C=1,c=8,r=4,i=42';
   const end = '\u001B\\';
   const image = `${header};${png}${end}`;
-
   const layout = renderLayoutFrame(split, 22, 1, t.mock.fn());
+
   const [chat] = layout.root.children;
+
   assert.ok(chat);
+
   chat.scrollContentLines = [image, ''];
 
   const paint = (lines = ['x  '], width = 22): string[] =>
@@ -47,7 +52,9 @@ test('crops scrolled Kitty images without corrupting chunks and repaints padded 
   assert.match(paint()[0] ?? '', /i=42,y=4,h=2,r=1;.*xok$/u);
   assert.deepEqual(paint(['x  '], 20), ['x  ']);
   assert.deepEqual(paint([`${image}  `, `${image}  `]), [`${image}ok`, `${image}  `]);
+
   chat.scrollContentLines = [`${header},m=1;${png}${end}\u001B_Gm=0;last${end}`];
+
   assert.ok(paint()[0]?.includes('last'));
 
   for (const line of [
@@ -63,14 +70,21 @@ test('crops scrolled Kitty images without corrupting chunks and repaints padded 
   }
 
   chat.scrollContentLines = [image, 'text'];
+
   assert.deepEqual(paint(), ['x  ']);
+
   split.clear();
   split.addChild(scroll);
   const noTranscript = renderLayoutFrame(split, 22, 1, t.mock.fn());
   const padded = [`${image}  `];
+
   const untouched = screen['compositeScrollToEndIndicator'](padded, noTranscript, 22);
+
   assert.deepEqual(untouched, [`${image}  `]);
+
   detach();
+
   assert.equal(screen['compositeScrollToEndIndicator'], original);
+
   detach();
 });

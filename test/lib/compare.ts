@@ -3,24 +3,43 @@ import childProcess from 'node:child_process';
 import {writeFile} from 'node:fs/promises';
 import {syncBuiltinESMExports} from 'node:module';
 import path from 'node:path';
-import {test} from 'node:test';
+import {test, type TestContext} from 'node:test';
 
 import type {ExtensionContext} from '@earendil-works/pi-coding-agent';
 
 import {openComparison} from '../../app/lib/compare.ts';
 import {setup} from '../helpers.ts';
 
-test('parses quoted templates before inserting paths, reports errors and never launches invalid commands', async t => {
+const comparison = async (
+  t: TestContext,
+  diffCommand: unknown = `"my tool" '--diff' "" '' {original} {current}`,
+  notify = t.mock.fn(),
+): Promise<{
+  current: string;
+  notify: typeof notify;
+  open: (file?: string) => Promise<void>;
+  launches: childProcess.ChildProcess[];
+  args: unknown[][];
+  failLaunch: () => void;
+}> => {
   const root = await setup(t);
-  const config = path.join(root, 'ext-config.json');
   const current = path.join(root, 'a b');
   await writeFile(current, 'x');
-  const notify = t.mock.fn();
-  const ctx = {ui: {notify}} as unknown as ExtensionContext;
 
-  const spawn = t.mock.method(childProcess, 'spawn', () => {
+  await writeFile(
+    path.join(root, 'ext-config.json'),
+    JSON.stringify({'ui-sidebar': {diffCommand}}),
+  );
+
+  const ctx = {ui: {notify}} as unknown as ExtensionContext;
+  const launches: childProcess.ChildProcess[] = [];
+  const args: unknown[][] = [];
+
+  const spawn = t.mock.method(childProcess, 'spawn', (...params: unknown[]) => {
     const child = new childProcess.ChildProcess();
     t.mock.method(child, 'unref', t.mock.fn());
+    launches.push(child);
+    args.push(params);
     return child;
   });
 
@@ -31,55 +50,86 @@ test('parses quoted templates before inserting paths, reports errors and never l
     syncBuiltinESMExports();
   });
 
-  await openComparison(ctx, 'orig', root);
+  return {
+    current,
+    notify,
+    launches,
+    args,
+    open: (file = current): Promise<void> => openComparison(ctx, 'before file', file),
+    failLaunch: (): void => {
+      spawn.mock.mockImplementationOnce(() => {
+        throw new Error('spawn');
+      });
+    },
+  };
+};
+
+test('refuses a directory in place of the current file', async t => {
+  const {current, notify, open, launches} = await comparison(t);
+
+  await open(path.dirname(current));
+
   assert.match(notify.mock.calls.at(-1)?.arguments[0], /no longer/u);
+  assert.equal(launches.length, 0);
+});
 
-  for (const diffCommand of [1, '\0', '"open', '', 'tool {current}', 'tool {original}']) {
-    await writeFile(config, JSON.stringify({'ui-sidebar': {diffCommand}}));
-    await openComparison(ctx, 'orig', current);
+for (const diffCommand of [1, '\0', '"open', '', 'tool {current}', 'tool {original}']) {
+  test(`rejects diffCommand=${JSON.stringify(diffCommand)} before launch`, async t => {
+    const {notify, open, launches} = await comparison(t, diffCommand);
+
+    await open();
+
     assert.match(notify.mock.calls.at(-1)?.arguments[0], /diffCommand/u);
-  }
-
-  assert.equal(spawn.mock.callCount(), 0);
-
-  await writeFile(
-    config,
-    JSON.stringify({'ui-sidebar': {diffCommand: `"my tool" '--diff' "" '' {original} {current}`}}),
-  );
-
-  await openComparison(ctx, 'before file', current);
-
-  assert.deepEqual(spawn.mock.calls[0]?.arguments.slice(0, 2), [
-    'my tool',
-    ['--diff', '', '', 'before file', current],
-  ]);
-
-  const options = spawn.mock.calls[0]?.arguments[2] as childProcess.SpawnOptions | undefined;
-  assert.ok(!options?.shell);
-  notify.mock.resetCalls();
-  spawn.mock.calls[0]?.result?.emit('exit', 0);
-  assert.equal(notify.mock.callCount(), 0);
-  await openComparison(ctx, 'before file', current);
-  spawn.mock.calls[1]?.result?.emit('exit', 1);
-  assert.equal(notify.mock.callCount(), 1);
-  await openComparison(ctx, 'before file', current);
-
-  spawn.mock.calls[2]?.result?.emit(
-    'error',
-    Object.assign(new Error('not found'), {code: 'ENOENT'}),
-  );
-
-  assert.equal(notify.mock.callCount(), 2);
-
-  spawn.mock.mockImplementationOnce(() => {
-    throw new Error('spawn');
+    assert.equal(launches.length, 0);
   });
+}
 
-  await openComparison(ctx, 'before file', current);
-  assert.equal(notify.mock.callCount(), 3);
+test('parses quoted arguments before substituting file paths', async t => {
+  const {current, open, args} = await comparison(t);
 
-  for (const call of notify.mock.calls) {
-    assert.match(call.arguments[0], /Cannot compare/u);
-    assert.equal(call.arguments[1], 'error');
-  }
+  await open();
+
+  assert.deepEqual(args[0]?.slice(0, 2), ['my tool', ['--diff', '', '', 'before file', current]]);
+  const options = args[0]?.[2] as childProcess.SpawnOptions | undefined;
+  assert.ok(!options?.shell);
+});
+
+test('does not report a successful exit', async t => {
+  const {notify, open, launches} = await comparison(t);
+  await open();
+  const [child] = launches;
+  assert.ok(child);
+
+  child.emit('exit', 0);
+
+  assert.equal(notify.mock.callCount(), 0);
+});
+
+for (const [event, value] of [
+  ['exit', 1],
+  ['error', Object.assign(new Error('not found'), {code: 'ENOENT'})],
+] as const) {
+  test(`reports a comparison failure on ${event}`, async t => {
+    const {notify, open, launches} = await comparison(t);
+    await open();
+    const [child] = launches;
+    assert.ok(child);
+
+    child.emit(event, value);
+
+    assert.equal(notify.mock.callCount(), 1);
+    assert.match(notify.mock.calls[0]?.arguments[0], /Cannot compare/u);
+    assert.equal(notify.mock.calls[0]?.arguments[1], 'error');
+  });
+}
+
+test('reports a synchronous launch failure', async t => {
+  const {open, notify, failLaunch} = await comparison(t);
+  failLaunch();
+
+  await open();
+
+  assert.equal(notify.mock.callCount(), 1);
+  assert.match(notify.mock.calls[0]?.arguments[0], /Cannot compare/u);
+  assert.equal(notify.mock.calls[0]?.arguments[1], 'error');
 });
