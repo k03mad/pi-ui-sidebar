@@ -4,27 +4,21 @@ import {
   type ScrollView,
   stripTerminalSequences,
   type TUI,
+  TuiAltScreen,
 } from '@earendil-works/pi-tui';
+import type {LayoutBox as Box, LayoutFrame} from '@earendil-works/pi-tui/dist/layout.js';
 
 import type {Panel} from './panel.ts';
 
 const kitty = '\u001B_G';
 const end = '\u001B\\';
 
-interface Box {
-  component: Component;
-  children: Box[];
-  rect: {x: number; y: number; width: number; height: number};
-  scrollView?: ScrollView;
-  scrollContentLines?: readonly string[];
-}
-
 const transcript = (box: Box): Box | undefined => {
   if (box.scrollView?.primary) {
     return box;
   }
 
-  for (const child of box.children ?? []) {
+  for (const child of box.children) {
     const found = transcript(child);
 
     if (found) {
@@ -90,7 +84,7 @@ const restoreTop = (frame: string[], box: Box): void => {
   }
 };
 
-type Paint = (lines: string[], layout: {root: Box}, width: number) => string[];
+type Paint = (lines: string[], layout: LayoutFrame, width: number) => string[];
 
 export const restoreImages = (
   screen: TUI,
@@ -98,17 +92,16 @@ export const restoreImages = (
   scroll: ScrollView,
   getPanel: () => Panel | undefined,
 ): (() => void) | undefined => {
-  // the last pass before overlays that receives the current frame's layout
-  const host = screen as TUI & {compositeScrollToEndIndicator?: Paint};
-  const original = host.compositeScrollToEndIndicator;
-
-  if (typeof original !== 'function') {
-    return undefined;
+  if (!(screen instanceof TuiAltScreen)) {
+    return;
   }
 
+  // the last pass before overlays that receives the current frame's layout
+  const original: Paint = screen['compositeScrollToEndIndicator'];
+
   const paint: Paint = (lines, layout, width) => {
-    const chat = layout?.root?.component === split && transcript(layout.root);
-    const panel = chat && chat.rect?.width < width && getPanel();
+    const chat = layout.root.component === split && transcript(layout.root);
+    const panel = chat && chat.rect.width < width && getPanel();
 
     if (chat && panel) {
       restoreTop(lines, chat);
@@ -124,14 +117,14 @@ export const restoreImages = (
       }
     }
 
-    return original.call(host, lines, layout, width);
+    return original.call(screen, lines, layout, width);
   };
 
-  host.compositeScrollToEndIndicator = paint;
+  screen['compositeScrollToEndIndicator'] = paint;
 
   return () => {
-    if (host.compositeScrollToEndIndicator === paint) {
-      host.compositeScrollToEndIndicator = original;
+    if (screen['compositeScrollToEndIndicator'] === paint) {
+      screen['compositeScrollToEndIndicator'] = original;
     }
   };
 };

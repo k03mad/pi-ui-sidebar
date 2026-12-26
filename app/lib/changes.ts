@@ -88,13 +88,13 @@ interface ToolPaths {
   findExisting: (candidates: Candidate[], probe: typeof lstat) => Promise<{candidate: Candidate}>;
 }
 
-const {resolveToCwd, readCandidates, findExisting} = ((): Partial<ToolPaths> => {
+const toolPaths = ((): ToolPaths | undefined => {
   try {
     const load = createRequire(paths.join(getPackageDir(), 'package.json'));
-    return load('./dist/core/tools/path-utils.js') as Partial<ToolPaths>;
+    return load('./dist/core/tools/path-utils.js') as ToolPaths;
   } catch {
     // bundled hosts may not expose internal modules
-    return {};
+    return undefined;
   }
 })();
 
@@ -122,18 +122,19 @@ const target = async (value: unknown, cwd: string, tool: string): Promise<string
   try {
     let path: string;
 
-    if (tool !== 'write' && readCandidates && findExisting) {
-      // use Pi's spelling order and async probes, including on network mounts
-      const result = await findExisting(readCandidates(value, cwd), lstat);
-      path = result.candidate.absolutePath;
-    } else if (resolveToCwd) {
-      path = resolveToCwd(value, cwd);
-    } else {
+    if (!toolPaths) {
       const file = value.startsWith('file://')
         ? fileURLToPath(value)
         : value.replace(/^~(?=\/|$)/, homedir());
 
       path = paths.resolve(cwd, file);
+    } else if (tool === 'write') {
+      path = toolPaths.resolveToCwd(value, cwd);
+    } else {
+      // use Pi's spelling order and async probes, including on network mounts
+      const candidates = toolPaths.readCandidates(value, cwd);
+      const {candidate} = await toolPaths.findExisting(candidates, lstat);
+      path = candidate.absolutePath;
     }
 
     return tracked(path, tempRoots()) ? path : undefined;

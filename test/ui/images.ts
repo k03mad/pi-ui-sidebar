@@ -1,35 +1,48 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {Component, ScrollView, TUI} from '@earendil-works/pi-tui';
+import {
+  HStack,
+  ScrollView,
+  type Terminal,
+  Text,
+  TuiAltScreen,
+  TuiMainScreen,
+} from '@earendil-works/pi-tui';
+import {renderLayoutFrame} from '@earendil-works/pi-tui/dist/layout.js';
 
 import {restoreImages} from '../../app/ui/images.ts';
 import type {Panel} from '../../app/ui/panel.ts';
 
 const panel = (): Panel => ({body: ['ok'], width: 2}) as Panel;
-const original = (lines: string[], _layout: object, _width: number): string[] => lines;
 
-test('crops scrolled Kitty images without corrupting chunks and repaints padded sidebar cells', () => {
-  const split = {} as Component;
-  const scroll = {scrollTop: 0} as ScrollView;
-  assert.equal(restoreImages({} as TUI, split, scroll, panel), undefined);
-  const screen = {compositeScrollToEndIndicator: original};
-  const detach = restoreImages(screen as unknown as TUI, split, scroll, panel);
+test('crops scrolled Kitty images without corrupting chunks and repaints padded sidebar cells', t => {
+  const terminal = {rows: 1, columns: 22} as Terminal;
+  const screen = new TuiAltScreen(terminal);
+  const original = screen['compositeScrollToEndIndicator'];
+  const view = new ScrollView(new Text('top\nmid\nend', 0, 0), {primary: true, follow: 'end'});
+  const scroll = new ScrollView(new Text('ok', 0, 0));
+
+  const split = new HStack([
+    {component: view, basis: 20},
+    {component: scroll, basis: 2},
+  ]);
+
+  assert.equal(restoreImages(new TuiMainScreen(terminal), split, scroll, panel), undefined);
+  const detach = restoreImages(screen, split, scroll, panel);
+  assert.ok(detach);
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAI';
   const header = '\u001B_Ga=T,f=100,q=2,C=1,c=8,r=4,i=42';
   const end = '\u001B\\';
   const image = `${header};${png}${end}`;
 
-  const chat = {
-    rect: {x: 0, y: 0, width: 20, height: 1},
-    scrollView: {primary: true, scrollTop: 2},
-    scrollContentLines: [image, ''],
-  };
-
-  const layout = {root: {component: split, children: [{}, chat]}};
+  const layout = renderLayoutFrame(split, 22, 1, t.mock.fn());
+  const [chat] = layout.root.children;
+  assert.ok(chat);
+  chat.scrollContentLines = [image, ''];
 
   const paint = (lines = ['x  '], width = 22): string[] =>
-    screen.compositeScrollToEndIndicator(lines, layout, width);
+    screen['compositeScrollToEndIndicator'](lines, layout, width);
 
   assert.match(paint()[0] ?? '', /i=42,y=4,h=2,r=1;.*xok$/u);
   assert.deepEqual(paint(['x  '], 20), ['x  ']);
@@ -51,7 +64,13 @@ test('crops scrolled Kitty images without corrupting chunks and repaints padded 
 
   chat.scrollContentLines = [image, 'text'];
   assert.deepEqual(paint(), ['x  ']);
-  detach?.();
-  assert.equal(screen.compositeScrollToEndIndicator, original);
-  detach?.();
+  split.clear();
+  split.addChild(scroll);
+  const noTranscript = renderLayoutFrame(split, 22, 1, t.mock.fn());
+  const padded = [`${image}  `];
+  const untouched = screen['compositeScrollToEndIndicator'](padded, noTranscript, 22);
+  assert.deepEqual(untouched, [`${image}  `]);
+  detach();
+  assert.equal(screen['compositeScrollToEndIndicator'], original);
+  detach();
 });

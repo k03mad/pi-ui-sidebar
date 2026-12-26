@@ -138,6 +138,23 @@ test('tracks distinct reads, hides edited paths and compares each edit with the 
   assert.equal(await changes.original('/project/a'), undefined);
 });
 
+test('uses Pi’s path candidates for reads and edits but writes the exact spelling', async t => {
+  const {root, dispatch, tool, history, change} = await fixture(t);
+  await dispatch('resources_discover');
+  const written = "@it's\u3000file.ts";
+  const alternate = '@it’s file.ts';
+  await writeFile(path.join(root, alternate), 'original');
+  await dispatch('tool_result', tool('read', written));
+  assert.deepEqual(history()?.reads, [{path: `/project/${alternate}`}]);
+  const edit = tool('edit', written);
+  await dispatch('tool_call', edit);
+  await writeFile(path.join(root, alternate), 'edited');
+  await dispatch('tool_result', edit);
+  assert.equal(history()?.edits[0]?.path, `/project/${alternate}`);
+  await change(written, 'new file');
+  assert.ok(history()?.edits.some(row => row.path === `/project/${written}` && row.kind === 'A'));
+});
+
 test('keeps modified files visible without counts when the diff exceeds its time budget', async t => {
   const {dispatch, history, root, change} = await fixture(t);
   await dispatch('resources_discover');

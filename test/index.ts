@@ -4,7 +4,17 @@ import path from 'node:path';
 import {test} from 'node:test';
 
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
-import {VStack, ScrollView, HStack, type Component} from '@earendil-works/pi-tui';
+import {
+  Container,
+  VStack,
+  ScrollView,
+  HStack,
+  type Component,
+  type Terminal,
+  TuiAltScreen,
+  TuiMainScreen,
+} from '@earendil-works/pi-tui';
+import {renderLayoutFrame} from '@earendil-works/pi-tui/dist/layout.js';
 
 import sidebar from '../app/index.ts';
 import {storage} from '../app/lib/storage.ts';
@@ -39,23 +49,16 @@ test('toggles the viewport split, preserves the scroll anchor and clears history
   await writeFile(config, '{"ui-sidebar":{"marker":"+"}}');
   await handler('on', ctx);
   const create = setWidget.mock.calls[0]?.arguments[1];
-  const original = new VStack();
-
-  const screen = {
-    [Symbol.for('@earendil-works/pi-tui/viewport')]: true,
-    layoutRoot: original as Component,
-    terminal: {rows: 16},
-    requestRender: t.mock.fn(),
-    setLayoutRoot(next: Component): void {
-      this.layoutRoot = next;
-    },
-    compositeScrollToEndIndicator: (lines: string[]): string[] => lines,
-  };
-
+  const original = new VStack([new ScrollView(new Container(), {primary: true})]);
+  const terminal = {rows: 16, columns: 120} as Terminal;
+  const screen = new TuiAltScreen(terminal);
+  const request = t.mock.fn<() => void>();
+  screen.requestRender = request;
+  screen.setLayoutRoot(original);
   const widget = create(screen, theme);
   assert.deepEqual(widget.render(), []);
   widget.invalidate();
-  const split = screen.layoutRoot;
+  const split = screen['layoutRoot'];
   assert.ok(split instanceof HStack);
   const [chat, side] = split.children;
   assert.ok(side instanceof HStack);
@@ -69,16 +72,16 @@ test('toggles the viewport split, preserves the scroll anchor and clears history
   assert.deepEqual(gap?.render(2), []);
   gap?.invalidate();
 
-  const {visible} = Reflect.get(split, Symbol.for('@earendil-works/pi-tui/layout-node')).call(split)
-    .entries[1];
+  const visible = (width: number): boolean =>
+    renderLayoutFrame(split, width, 16, request).root.children.some(box => box.component === side);
 
-  assert.equal(visible({width: 120, height: 20}), false);
+  assert.equal(visible(120), false);
   const store = storage('sid');
   await store.edits.save([{path: '/project/a', kind: 'A', counts: {added: 1, removed: 0}}]);
   await store.reads.save(Array.from({length: 25}, (_, i) => `/project/r${i}`));
   await dispatch('resources_discover');
-  assert.equal(visible({width: 120, height: 20}), true);
-  assert.equal(visible({width: 100, height: 20}), false);
+  assert.equal(visible(120), true);
+  assert.equal(visible(100), false);
   const rows = body.render(32);
   assert.equal(body.render(32), rows);
   assert.match(rows[0] ?? '', /Edits/u);
@@ -98,14 +101,8 @@ test('toggles the viewport split, preserves the scroll anchor and clears history
 
   assert.ok(mouse(side, 'wheel', 0, 1));
 
-  const layout = {
-    root: {component: split, children: [{scrollView: {primary: true}, rect: {width: 80}}]},
-  };
-
-  assert.deepEqual(
-    Reflect.apply(screen.compositeScrollToEndIndicator, screen, [['row'], layout, 120]),
-    ['row'],
-  );
+  const layout = renderLayoutFrame(split, 120, 16, request);
+  assert.deepEqual(screen['compositeScrollToEndIndicator'](['row'], layout, 120), ['row']);
 
   assert.deepEqual(mouse(gap, 'press'), {handled: true});
   assert.equal(mouse(gap, 'click'), undefined);
@@ -123,9 +120,9 @@ test('toggles the viewport split, preserves the scroll anchor and clears history
   body.render(32);
   scroll.updateLayout(rows.length, 16, t.mock.fn());
   assert.equal(scroll.scrollTop, 2);
-  const redraws = screen.requestRender.mock.callCount();
+  const redraws = request.mock.callCount();
   assert.ok(mouse(body, 'click', 6, 0));
-  await t.waitFor(() => assert.ok(screen.requestRender.mock.callCount() > redraws));
+  await t.waitFor(() => assert.ok(request.mock.callCount() > redraws));
   assert.deepEqual(await store.edits.load(), []);
   await handler('clear', ctx);
   assert.deepEqual(await store.reads.load(), []);
@@ -138,9 +135,9 @@ test('toggles the viewport split, preserves the scroll anchor and clears history
 
   assert.deepEqual(setWidget.mock.calls.at(-1)?.arguments, ['pi-ui-sidebar', undefined]);
   widget.dispose();
-  assert.equal(screen.layoutRoot, original);
+  assert.equal(screen['layoutRoot'], original);
   await writeFile(config, '{}');
   await handler('', ctx);
-  const plain = setWidget.mock.calls.at(-1)?.arguments[1]({}, theme);
+  const plain = setWidget.mock.calls.at(-1)?.arguments[1](new TuiMainScreen(terminal), theme);
   plain.dispose();
 });
