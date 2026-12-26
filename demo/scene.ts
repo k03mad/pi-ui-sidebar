@@ -1,7 +1,7 @@
 import {copyFile, mkdir, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 
-import type {Change} from '../app/changes.ts';
+import type {Change} from '../app/lib/changes.ts';
 
 const files: Change[] = [
   {path: '/work/shop/src/cart/totals.ts', kind: 'M', counts: {added: 14, removed: 6}},

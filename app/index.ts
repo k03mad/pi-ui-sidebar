@@ -9,11 +9,11 @@ import {
   VStack,
 } from '@earendil-works/pi-tui';
 
-import {type History, type Section, tracker} from './app/changes.ts';
-import {openComparison} from './app/compare.ts';
-import {readConfig} from './app/config.ts';
-import {restoreImages} from './app/images.ts';
-import {panel, type Panel} from './app/panel.ts';
+import {type History, type Section, tracker} from './lib/changes.ts';
+import {openComparison} from './lib/compare.ts';
+import {readConfig} from './lib/config.ts';
+import {restoreImages} from './ui/images.ts';
+import {panel, type Panel} from './ui/panel.ts';
 
 const widget = 'pi-ui-sidebar';
 

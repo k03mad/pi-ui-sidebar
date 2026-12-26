@@ -12,7 +12,7 @@ import {
   visibleWidth,
 } from '@earendil-works/pi-tui';
 
-import type {Change, History, Section} from './changes.ts';
+import type {Change, History, Section} from '../lib/changes.ts';
 
 export interface Panel {
   files: History;
