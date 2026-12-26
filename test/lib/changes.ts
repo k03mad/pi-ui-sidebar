@@ -158,7 +158,7 @@ test('uses Pi’s path candidates for reads and edits but writes the exact spell
 test('keeps modified files visible without counts when the diff exceeds its time budget', async t => {
   const {dispatch, history, root, change} = await fixture(t);
   await dispatch('resources_discover');
-  await writeFile(path.join(root, 'slow'), 'old');
+  await writeFile(path.join(root, 'slow'), 'a\nb\n');
   let now = 0;
 
   t.mock.method(Date, 'now', () => {
@@ -166,7 +166,7 @@ test('keeps modified files visible without counts when the diff exceeds its time
     return now;
   });
 
-  await change('slow', 'new', 'edit');
+  await change('slow', 'b\na\n', 'edit');
   assert.deepEqual(history()?.edits, [{kind: 'M', path: '/project/slow', counts: undefined}]);
 });
 

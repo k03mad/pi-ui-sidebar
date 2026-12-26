@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.5]
+
+### Changed
+
+- Updated `diff` to 10.0.1.
+- Updated development dependencies.
+- Adjusted the timeout test to use reordered lines so it still exercises the timeout in `diff` 10.
+
 ## [0.5.4]
 
 ### Fixed
