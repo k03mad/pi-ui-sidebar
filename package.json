@@ -1,12 +1,13 @@
 {
   "name": "@k03mad/pi-ui-sidebar",
-  "version": "0.5.5",
-  "description": "Track files Pi reads and edits in a session sidebar and compare file versions in your editor",
+  "version": "0.6.0",
+  "description": "Resume Pi sessions by project, track files Pi reads and edits, and compare file versions in your editor",
   "keywords": [
     "edits",
     "pi-extension",
     "pi-package",
     "reads",
+    "sessions",
     "sidebar",
     "tui"
   ],

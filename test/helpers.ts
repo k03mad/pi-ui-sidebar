@@ -3,10 +3,23 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import type {TestContext} from 'node:test';
 
-import type {Theme} from '@earendil-works/pi-coding-agent';
+import {CustomEditor, type KeybindingsManager, type Theme} from '@earendil-works/pi-coding-agent';
+import {type EditorTheme, getKeybindings, type TuiAltScreen} from '@earendil-works/pi-tui';
+
+export const focusEditor = (screen: TuiAltScreen): CustomEditor => {
+  const editor = new CustomEditor(
+    screen,
+    {} as EditorTheme,
+    getKeybindings() as KeybindingsManager,
+  );
+
+  screen.setFocus(editor);
+  return editor;
+};
 
 export const theme = {
   fg: (_: string, s: string): string => s,
+  bg: (_: string, s: string): string => `\u001B[44m${s}\u001B[49m`,
   bold: (s: string): string => s,
 } as unknown as Theme;
 

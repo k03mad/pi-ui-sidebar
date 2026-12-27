@@ -1,54 +1,42 @@
-import type {ExtensionAPI, ExtensionContext, Theme} from '@earendil-works/pi-coding-agent';
-import {
-  type Component,
-  HStack,
-  isViewportTUI,
-  ScrollView,
-  type TUI,
-  type TuiMouseEventResult,
-  VStack,
-} from '@earendil-works/pi-tui';
+import type {ExtensionAPI, SessionManager, Theme} from '@earendil-works/pi-coding-agent';
+import {type Component, type TUI, TuiAltScreen, VStack} from '@earendil-works/pi-tui';
 
 import {type History, type Section, tracker} from './lib/changes.ts';
 import {openComparison} from './lib/compare.ts';
 import {readConfig} from './lib/config.ts';
+import {column, type Column, splitLayout} from './ui/column.ts';
 import {restoreImages} from './ui/images.ts';
 import {panel, type Panel} from './ui/panel.ts';
+import {sessions} from './ui/sessions.ts';
+import {columnWidth, panelWidth, slide, type Slide} from './ui/slide.ts';
 
 const widget = 'pi-ui-sidebar';
 
-const noop = (): void => {
-  // no cached content to invalidate
-};
-
-const column = (
+const fileColumn = (
   screen: TUI,
   theme: Theme,
   marker: string,
+  motion: Slide,
   files: () => History,
   onCompare: (path: string) => void,
   onClear: (section: Section) => void,
-): {side: Component; scroll: ScrollView; getPanel: () => Panel | undefined} => {
+): Column => {
   let cache: Panel | undefined;
 
-  const invalidate = (): void => {
-    cache = undefined;
-  };
-
-  const lines = (width: number): Panel => {
-    const height = screen.terminal.rows;
-    const current = files();
-
-    if (!cache || cache.files !== current || cache.width !== width || cache.height !== height) {
-      cache = panel(current, theme, width, height, marker);
-    }
-
-    return cache;
-  };
-
   const body: Component = {
-    invalidate,
-    render: width => lines(width).body,
+    invalidate() {
+      cache = undefined;
+    },
+    render(width) {
+      const height = screen.terminal.rows;
+      const current = files();
+
+      if (!cache || cache.files !== current || cache.width !== width || cache.height !== height) {
+        cache = panel(current, theme, width, height, marker);
+      }
+
+      return cache.body;
+    },
     // Pi gives the body content coordinates, including the scroll offset
     handleMouse({type, button, x, y}) {
       if (button !== 'left' || (type !== 'press' && type !== 'click')) {
@@ -74,76 +62,14 @@ const column = (
     },
   };
 
-  const scroll = new (class extends ScrollView {
-    private keys: string[] = [];
-
-    public override updateLayout(content: number, viewport: number, redraw: () => void): void {
-      // keep the first visible path in place when new files appear above it
-      const top = this.scrollTop;
-      super.updateLayout(content, viewport, redraw);
-
-      if (!cache || cache.keys === this.keys) {
-        return;
-      }
-
-      const anchor = top > 0 && this.keys[top];
-      this.keys = cache.keys;
-      const index = anchor ? this.keys.indexOf(anchor) : -1;
-
-      if (index >= 0) {
-        this.scrollTo(index);
-      }
-    }
-  })(body, {
-    scrollbar: 'auto',
-    overscroll: 'contain',
-    scrollbarTrackStyle: (text): string => theme.fg('borderMuted', text),
-    scrollbarThumbStyle: (text): string => theme.fg('accent', text),
-  });
-
-  // keep the gap outside the selectable scroll view
-  const gap: Component = {
-    invalidate: noop,
-    render: () => [],
-    handleMouse: event =>
-      event.type === 'press' && event.button === 'left' ? {handled: true} : undefined,
-  };
-
-  const side: Component = new HStack([
-    {component: gap, basis: 2, shrink: 0},
-    {component: scroll, basis: 0, grow: 1},
-  ]);
-
-  // Pi forwards leftover wheel motion to the chat even with overscroll: contain
-  side.handleMouse = (event): TuiMouseEventResult | undefined => {
-    if (event.type !== 'wheel') {
-      return;
-    }
-
-    scroll.scrollBy(event.wheelDelta ?? 0);
-    return {handled: true, render: false};
-  };
-
-  return {side, scroll, getPanel: () => cache};
-};
-
-type Visible = (width: number, height: number) => boolean;
-
-const splitLayout = (original: VStack, side: Component, visible: Visible): HStack => {
-  // HStack measures even stretched children. Skip the redundant transcript and list renders
-  const chat = new VStack([{component: original, basis: 0, grow: 1}]);
-  chat.render = (): string[] => [];
-  side.render = (): string[] => [];
-  const split = new HStack([{component: chat, basis: 0, grow: 1}]);
-
-  split.addChild(side, {
-    basis: 34,
-    shrink: 0,
-    visible: ({width, height}) => visible(width, height),
-  });
-
-  split.render = (width): string[] => original.render(width);
-  return split;
+  return column(
+    screen,
+    theme,
+    'right',
+    () => motion,
+    body,
+    () => cache?.keys,
+  );
 };
 
 export default (pi: ExtensionAPI): void => {
@@ -155,13 +81,17 @@ export default (pi: ExtensionAPI): void => {
     tui?.requestRender();
   });
 
-  const mount = async (ctx: ExtensionContext): Promise<void> => {
+  pi.on('session_start', async (_, ctx) => {
+    if (ctx.mode !== 'tui') {
+      return;
+    }
+
     const config = await readConfig();
     changes.configure(config);
 
     if (!config) {
       ctx.ui.notify(
-        'ui-sidebar: Cannot read settings. Tracking disabled. Fix ext-config.json and run /sidebar on.',
+        'ui-sidebar: Cannot read settings. Tracking disabled. Fix ext-config.json and run /reload.',
         'warning',
       );
 
@@ -172,18 +102,48 @@ export default (pi: ExtensionAPI): void => {
 
     ctx.ui.setWidget(widget, (screen, theme) => {
       tui = screen;
+      let detach: (() => void) | undefined;
 
       // Pi exposes setLayoutRoot but no public getter
-      const host = screen as TUI & {layoutRoot?: Component};
-      const original = host.layoutRoot;
-      let detachImages: (() => void) | undefined;
-      let split: HStack | undefined;
+      if (screen instanceof TuiAltScreen && screen['layoutRoot'] instanceof VStack) {
+        const original = screen['layoutRoot'];
 
-      if (isViewportTUI(screen) && original instanceof VStack) {
-        const {side, scroll, getPanel} = column(
+        const browser = sessions(
+          ctx.sessionManager as SessionManager,
+          theme,
+          () => screen.requestRender(),
+          pi,
+        );
+
+        const navigation = column(
+          screen,
+          theme,
+          'left',
+          scroll =>
+            slide(
+              screen,
+              'left',
+              () => true,
+              browser.open,
+              key => browser.navigate(key, scroll),
+            ),
+          browser,
+        );
+
+        // on smaller terminals temporarily give the file column's space to sessions
+        const right = slide(
+          screen,
+          'right',
+          width =>
+            (!navigation.motion.active || width >= 2 * columnWidth) &&
+            files.edits.length + files.reads.length > 0,
+        );
+
+        const history = fileColumn(
           screen,
           theme,
           marker,
+          right,
           () => files,
           async path => {
             const saved = await changes.original(path);
@@ -195,66 +155,38 @@ export default (pi: ExtensionAPI): void => {
           section => changes.clear(ctx, section),
         );
 
-        const visible: Visible = (width, height) =>
-          width >= 114 && height >= 16 && files.edits.length + files.reads.length > 0;
-
-        split = splitLayout(original, side, visible);
+        const split = splitLayout(original, navigation, history);
         screen.setLayoutRoot(split);
+        const detachImages = restoreImages(screen, split, panelWidth, history.rowAt);
 
-        detachImages = restoreImages(screen, split, scroll, getPanel);
+        detach = (): void => {
+          browser.dispose();
+          navigation.motion.dispose();
+          right.dispose();
+          detachImages();
+
+          if (screen['layoutRoot'] === split) {
+            screen.setLayoutRoot(original);
+          }
+        };
       }
 
       return {
-        invalidate: noop,
+        invalidate(): void {
+          // no cached content to invalidate
+        },
         render: (): string[] => [],
         dispose(): void {
-          detachImages?.();
-
-          if (split && isViewportTUI(screen) && host.layoutRoot === split) {
-            screen.setLayoutRoot(original);
-          }
-
+          detach?.();
           tui = undefined;
         },
       };
     });
-  };
-
-  pi.on('session_start', async (_, ctx) => {
-    if (ctx.mode === 'tui') {
-      await mount(ctx);
-    }
   });
 
   pi.on('session_shutdown', (_, ctx) => {
     if (tui) {
       ctx.ui.setWidget(widget, undefined);
     }
-  });
-
-  pi.registerCommand('sidebar', {
-    description: 'Toggle the sidebar or clear edit and read history (on/off/clear)',
-    handler: async (args, ctx) => {
-      if (ctx.mode !== 'tui') {
-        return;
-      }
-
-      const mode = args.trim();
-
-      if (mode === 'clear') {
-        await changes.clear(ctx);
-        return;
-      }
-
-      const enabled = mode ? mode !== 'off' : !tui;
-
-      if (enabled && !tui) {
-        await mount(ctx);
-      }
-
-      if (!enabled && tui) {
-        ctx.ui.setWidget(widget, undefined);
-      }
-    },
   });
 };

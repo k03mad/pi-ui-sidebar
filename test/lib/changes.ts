@@ -169,11 +169,20 @@ test('clears edits independently of reads', async t => {
 
   assert.deepEqual(history()?.edits, []);
   assert.equal(history()?.reads.length, 1);
+  assert.equal(await changes.original('/project/a'), undefined);
+});
 
-  await changes.clear(ctx);
+test('clears reads independently of edits', async t => {
+  const {root, ctx, history, dispatch, changes, change, tool} = await fixture(t);
+  await dispatch('resources_discover');
+  await writeFile(path.join(root, 'a'), 'start\n');
+  await dispatch('tool_result', tool('read', 'a'));
+  await change('new.ts', 'a\nb');
+
+  await changes.clear(ctx, 'reads');
 
   assert.deepEqual(history()?.reads, []);
-  assert.equal(await changes.original('/project/a'), undefined);
+  assert.equal(history()?.edits.length, 1);
 });
 
 test('resolves read paths using Pi spelling candidates', async t => {
@@ -286,7 +295,7 @@ for (const [kind, data] of [
 }
 
 test('disabling both sections hides previously tracked files', async t => {
-  const {ctx, history, dispatch, changes, change} = await fixture(t);
+  const {history, dispatch, changes, change} = await fixture(t);
   await dispatch('resources_discover');
 
   for (let i = 0; i < 4; i++) {
@@ -298,9 +307,6 @@ test('disabling both sections hides previously tracked files', async t => {
   changes.configure({edits: false, reads: false});
 
   assert.deepEqual(history(), {edits: [], reads: []});
-
-  changes.configure({reads: false});
-  await changes.clear(ctx);
 });
 
 test('filters malformed saved entries', async t => {
@@ -354,7 +360,7 @@ test('warns only once per session on storage errors', async t => {
   await dispatch('tool_result', tool('read', 'b'));
   await dispatch('session_shutdown');
 
-  await changes.clear(ctx);
+  await changes.clear(ctx, 'edits');
 
   assert.equal(notify.mock.callCount(), 2);
 

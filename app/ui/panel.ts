@@ -24,7 +24,7 @@ export interface Panel {
   fileAtCounts: (x: number, index: number) => string | undefined;
 }
 
-const plain = (s: string): string =>
+export const plain = (s: string): string =>
   stripTerminalSequences(s).replaceAll(/[\p{Cc}\u2028-\u202E\u2066-\u2069]/gu, ' ');
 
 const tail = (text: string, width: number, separator?: string): string => {

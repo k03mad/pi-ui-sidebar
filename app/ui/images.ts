@@ -1,14 +1,11 @@
 import {
   type Component,
   getPngDimensions,
-  type ScrollView,
+  sliceByColumn,
   stripTerminalSequences,
-  type TUI,
-  TuiAltScreen,
+  type TuiAltScreen,
 } from '@earendil-works/pi-tui';
 import type {LayoutBox as Box, LayoutFrame} from '@earendil-works/pi-tui/dist/layout.js';
-
-import type {Panel} from './panel.ts';
 
 const kitty = '\u001B_G';
 const end = '\u001B\\';
@@ -63,7 +60,7 @@ const restoreTop = (frame: string[], box: Box): void => {
   const top = scrollView?.scrollTop;
   const first = frame[rect.y];
 
-  if (!lines || !top || rect.x !== 0 || rect.height <= 0 || !first || first.includes(kitty)) {
+  if (!lines || !top || rect.height <= 0 || !first || first.includes(kitty)) {
     return;
   }
 
@@ -74,7 +71,18 @@ const restoreTop = (frame: string[], box: Box): void => {
     const line = lines[row] ?? '';
 
     if (line.includes(kitty)) {
-      frame[rect.y] = crop(line, top - row, rect.height) + first;
+      const image = crop(line, top - row, rect.height);
+
+      if (image) {
+        // keep the image anchored to the chat, after the session column
+        frame[rect.y] =
+          rect.x === 0
+            ? image + first
+            : sliceByColumn(first, 0, rect.x, true) +
+              image +
+              sliceByColumn(first, rect.x, first.length, true);
+      }
+
       return;
     }
 
@@ -87,32 +95,30 @@ const restoreTop = (frame: string[], box: Box): void => {
 type Paint = (lines: string[], layout: LayoutFrame, width: number) => string[];
 
 export const restoreImages = (
-  screen: TUI,
+  screen: TuiAltScreen,
   split: Component,
-  scroll: ScrollView,
-  getPanel: () => Panel | undefined,
-): (() => void) | undefined => {
-  if (!(screen instanceof TuiAltScreen)) {
-    return;
-  }
-
+  panelWidth: number,
+  rowAt: (row: number) => string,
+): (() => void) => {
   // the last pass before overlays that receives the current frame's layout
   const original: Paint = screen['compositeScrollToEndIndicator'];
 
   const paint: Paint = (lines, layout, width) => {
     const chat = layout.root.component === split && transcript(layout.root);
-    const panel = chat && chat.rect.width < width && getPanel();
 
-    if (chat && panel) {
+    if (chat && chat.rect.width < width) {
       restoreTop(lines, chat);
 
+      if (chat.rect.x + chat.rect.width === width) {
+        return original.call(screen, lines, layout, width);
+      }
+
       // Pi leaves the sidebar cells space-padded on Kitty image rows
-      const padding = ' '.repeat(panel.width);
+      const padding = ' '.repeat(panelWidth);
 
       for (const [row, line] of lines.entries()) {
         if (line.includes(kitty) && line.endsWith(padding)) {
-          const text = panel.body[scroll.scrollTop + row];
-          lines[row] = text ? line.slice(0, -panel.width) + text : line;
+          lines[row] = line.slice(0, -panelWidth) + rowAt(row);
         }
       }
     }

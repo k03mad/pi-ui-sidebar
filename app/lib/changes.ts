@@ -37,7 +37,7 @@ export type Section = keyof History;
 
 interface Tracker {
   configure: (config: Config | undefined) => void;
-  clear: (ctx: ExtensionContext, section?: Section) => Promise<void>;
+  clear: (ctx: ExtensionContext, section: Section) => Promise<void>;
   original: (path: string) => Promise<string | undefined>;
 }
 
@@ -428,24 +428,18 @@ export const tracker = (pi: ExtensionAPI, update: (files: History) => void): Tra
       refresh();
     },
     async clear(ctx, section): Promise<void> {
-      for (const key of ['edits', 'reads'] as const) {
-        if (section && section !== key) {
-          continue;
-        }
+      try {
+        await store?.[section].clear();
+        dirty.delete(section);
 
-        try {
-          await store?.[key].clear();
-          dirty.delete(key);
-
-          if (key === 'edits') {
-            files.clear();
-            pending.clear();
-          } else {
-            reads.clear();
-          }
-        } catch {
-          warn(ctx);
+        if (section === 'edits') {
+          files.clear();
+          pending.clear();
+        } else {
+          reads.clear();
         }
+      } catch {
+        warn(ctx);
       }
 
       refresh();

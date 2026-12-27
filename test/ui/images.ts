@@ -1,20 +1,10 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {
-  HStack,
-  ScrollView,
-  type Terminal,
-  Text,
-  TuiAltScreen,
-  TuiMainScreen,
-} from '@earendil-works/pi-tui';
+import {HStack, ScrollView, type Terminal, Text, TuiAltScreen} from '@earendil-works/pi-tui';
 import {renderLayoutFrame} from '@earendil-works/pi-tui/dist/layout.js';
 
 import {restoreImages} from '../../app/ui/images.ts';
-import type {Panel} from '../../app/ui/panel.ts';
-
-const panel = (): Panel => ({body: ['ok'], width: 2}) as Panel;
 
 test('crops scrolled Kitty images without corrupting chunks and repaints padded sidebar cells', t => {
   const terminal = {rows: 1, columns: 22} as Terminal;
@@ -28,11 +18,7 @@ test('crops scrolled Kitty images without corrupting chunks and repaints padded 
     {component: scroll, basis: 2},
   ]);
 
-  assert.equal(restoreImages(new TuiMainScreen(terminal), split, scroll, panel), undefined);
-
-  const detach = restoreImages(screen, split, scroll, panel);
-
-  assert.ok(detach);
+  const detach = restoreImages(screen, split, 2, row => (row === 0 ? 'ok' : '  '));
 
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAI';
   const header = '\u001B_Ga=T,f=100,q=2,C=1,c=8,r=4,i=42';
@@ -72,6 +58,18 @@ test('crops scrolled Kitty images without corrupting chunks and repaints padded 
   chat.scrollContentLines = [image, 'text'];
 
   assert.deepEqual(paint(), ['x  ']);
+
+  split.clear();
+  split.addChild(scroll, {basis: 2});
+  split.addChild(view, {basis: 20});
+  const shifted = renderLayoutFrame(split, 22, 1, t.mock.fn());
+  const shiftedChat = shifted.root.children[1];
+  assert.ok(shiftedChat);
+  shiftedChat.scrollContentLines = [image, ''];
+
+  const shiftedFrame = screen['compositeScrollToEndIndicator'](['abx  '], shifted, 22);
+
+  assert.match(shiftedFrame[0] ?? '', /^ab.*i=42,y=4,h=2,r=1;.*x {2}$/u);
 
   split.clear();
   split.addChild(scroll);

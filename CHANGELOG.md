@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.0]
+
+### Added
+
+- Press ← with an empty prompt to browse saved sessions grouped by project, most recently active first. Use ↑/↓ and Enter or click to resume a session in its working directory.
+- Both sidebars slide in and out and scroll independently. One fits in 34 columns and both fit in 68, with no minimum terminal height.
+
+### Changed
+
+- **Breaking:** Removed the `/sidebar` commands. Press → with an empty prompt to toggle the file panel. Click × to clear **Edits** or **Reads**.
+- The file panel opens automatically when files first appear. Closing it keeps tracking active without reopening it on each new file.
+
 ## [0.5.5]
 
 ### Changed

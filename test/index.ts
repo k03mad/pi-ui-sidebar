@@ -10,6 +10,7 @@ import {
   ScrollView,
   HStack,
   type Component,
+  stripTerminalSequences,
   type Terminal,
   TuiAltScreen,
   TuiMainScreen,
@@ -19,16 +20,15 @@ import {renderLayoutFrame} from '@earendil-works/pi-tui/dist/layout.js';
 import sidebar from '../app/index.ts';
 import {storage} from '../app/lib/storage.ts';
 
-import {setup, theme} from './helpers.ts';
+import {focusEditor, setup, theme} from './helpers.ts';
 
-const setupCommand = async (
+const setupExtension = async (
   t: TestContext,
   on = t.mock.fn(),
   notify = t.mock.fn(),
   setWidget = t.mock.fn(),
 ): Promise<{
   on: typeof on;
-  handler: (args: string, ctx: object) => Promise<void>;
   notify: typeof notify;
   setWidget: typeof setWidget;
   ctx: object;
@@ -37,14 +37,17 @@ const setupCommand = async (
 }> => {
   const root = await setup(t);
 
-  const registerCommand = t.mock.fn();
-  sidebar({on, registerCommand} as unknown as ExtensionAPI);
-  const handler = registerCommand.mock.calls[0]?.arguments[1].handler;
+  sidebar({on} as unknown as ExtensionAPI);
 
   const ctx = {
     mode: 'tui',
     ui: {notify, setWidget},
-    sessionManager: {getSessionId: (): string => 'sid'},
+    sessionManager: {
+      getSessionId: (): string => 'sid',
+      getCwd: (): string => '/project',
+      getSessionFile: (): string => '/sessions/current.jsonl',
+      getCustomSessionDir: (): string => path.join(root, 'sessions'),
+    },
   };
 
   const dispatch = (name: string, mode = 'tui'): Promise<void> =>
@@ -52,20 +55,19 @@ const setupCommand = async (
 
   const config = path.join(root, 'ext-config.json');
 
-  return {on, handler, notify, setWidget, ctx, dispatch, config};
+  return {on, notify, setWidget, ctx, dispatch, config};
 };
 
-test('ignores the sidebar command outside the TUI', async t => {
-  const {handler, setWidget, dispatch} = await setupCommand(t);
-  await dispatch('session_start', 'rpc');
+test('does not mount the sidebar outside the TUI', async t => {
+  const {setWidget, dispatch} = await setupExtension(t);
 
-  await handler('on', {mode: 'rpc'});
+  await dispatch('session_start', 'rpc');
 
   assert.equal(setWidget.mock.callCount(), 0);
 });
 
 test('warns on malformed configuration', async t => {
-  const {notify, dispatch, config} = await setupCommand(t);
+  const {notify, dispatch, config} = await setupExtension(t);
   await writeFile(config, '{');
 
   await dispatch('session_start');
@@ -77,7 +79,7 @@ const openSidebar = async (
   t: TestContext,
   request = t.mock.fn<() => void>(),
 ): Promise<
-  Awaited<ReturnType<typeof setupCommand>> & {
+  Awaited<ReturnType<typeof setupExtension>> & {
     widget: {render: () => string[]; invalidate: () => void; dispose: () => void};
     screen: TuiAltScreen;
     original: VStack;
@@ -94,9 +96,9 @@ const openSidebar = async (
     terminal: Terminal;
   }
 > => {
-  const {on, handler, notify, setWidget, ctx, dispatch, config} = await setupCommand(t);
+  const {on, notify, setWidget, ctx, dispatch, config} = await setupExtension(t);
   await writeFile(config, '{"ui-sidebar":{"marker":"+"}}');
-  await handler('on', ctx);
+  await dispatch('session_start');
   const create = setWidget.mock.calls[0]?.arguments[1];
   const original = new VStack([new ScrollView(new Container(), {primary: true})]);
   const terminal = {rows: 16, columns: 120} as Terminal;
@@ -110,11 +112,11 @@ const openSidebar = async (
 
   assert.ok(split instanceof HStack);
 
-  const [chat, side] = split.children;
+  const [, chat, side] = split.children;
 
   assert.ok(side instanceof HStack);
 
-  const [gap, scroll] = side.children;
+  const [gap, , scroll] = side.children;
 
   assert.ok(scroll instanceof ScrollView);
 
@@ -153,7 +155,6 @@ const openSidebar = async (
     mouse,
     dispatch,
     request,
-    handler,
     ctx,
     notify,
     config,
@@ -183,7 +184,8 @@ test('shows the split only for non-empty history with enough space', async t => 
   await dispatch('resources_discover');
 
   assert.equal(visible(120), true);
-  assert.equal(visible(100), false);
+  assert.equal(visible(34), true);
+  assert.equal(visible(33), false);
 
   const layout = renderLayoutFrame(split, 120, 16, request);
 
@@ -193,6 +195,138 @@ test('shows the split only for non-empty history with enough space', async t => 
 
   assert.equal(screen['layoutRoot'], original);
 });
+
+test('slides in automatically and scrolls files through the last terminal row', async t => {
+  const {split, scroll, dispatch, request, widget} = await openSidebar(t);
+  t.after(() => widget.dispose());
+  t.mock.timers.enable({apis: ['Date', 'setInterval']});
+
+  const frame = (): string[] =>
+    renderLayoutFrame(split, 120, 16, request).lines.map(stripTerminalSequences);
+
+  await dispatch('resources_discover');
+  assert.equal(frame()[0]?.trim(), '');
+  t.mock.timers.tick(64);
+  const moving = frame()[0]?.indexOf('Edits') ?? -1;
+  t.mock.timers.tick(180);
+  const opened = frame();
+
+  assert.ok(moving > 88);
+  assert.equal(opened[0]?.indexOf('Edits'), 88);
+  assert.equal(scroll.viewportHeight, 16);
+
+  scroll.scrollToEnd();
+  const bottom = frame();
+
+  assert.match(bottom.at(-1) ?? '', /\+r9/u);
+});
+
+test('toggles with right and keeps new files hidden until the next press', async t => {
+  const {screen, split, dispatch, request, store, widget} = await openSidebar(t);
+  t.after(() => widget.dispose());
+  t.mock.timers.enable({apis: ['Date', 'setInterval']});
+  focusEditor(screen);
+
+  const frame = (): ReturnType<typeof renderLayoutFrame> =>
+    renderLayoutFrame(split, 120, 16, request);
+
+  await dispatch('resources_discover');
+  frame();
+  t.mock.timers.tick(200);
+  assert.equal(frame().root.children[0]?.rect.width, 86);
+
+  screen['handleTerminalInput']('\u001B[C');
+  t.mock.timers.tick(48);
+  const closing = frame();
+  assert.equal(closing.root.children[0]?.rect.width, 86);
+  assert.ok(stripTerminalSequences(closing.lines[0] ?? '').indexOf('Edits') > 88);
+  t.mock.timers.tick(200);
+  await store.reads.save(['/project/new.ts']);
+  await dispatch('resources_discover');
+  assert.equal(frame().root.children[0]?.rect.width, 120);
+
+  screen['handleTerminalInput']('\u001B[C');
+  t.mock.timers.tick(64);
+  const opening = frame();
+  assert.equal(opening.root.children[0]?.rect.width, 86);
+  assert.ok(stripTerminalSequences(opening.lines[0] ?? '').indexOf('Edits') > 88);
+  t.mock.timers.tick(200);
+  assert.match(frame().lines.join('\n'), /new\.ts/u);
+});
+
+test('keeps navigation keys out of editor history while the sessions list is loading', async t => {
+  const {screen, widget} = await openSidebar(t);
+  t.after(() => widget.dispose());
+  const editor = focusEditor(screen);
+  const input = t.mock.method(editor, 'handleInput');
+  screen['handleTerminalInput']('\u001B[D');
+
+  screen['handleTerminalInput']('\u001B[B');
+  screen['handleTerminalInput']('\r');
+
+  assert.equal(input.mock.callCount(), 0);
+});
+
+test('left opens sessions without any tracked files and slides back out', async t => {
+  const {screen, split, request, widget} = await openSidebar(t);
+  t.after(() => widget.dispose());
+  t.mock.timers.enable({apis: ['Date', 'setInterval']});
+  focusEditor(screen);
+
+  const frame = (): string[] =>
+    renderLayoutFrame(split, 120, 16, request).lines.map(stripTerminalSequences);
+
+  assert.equal(frame()[0]?.includes('Sessions'), false);
+
+  screen['handleTerminalInput']('\u001B[D');
+  t.mock.timers.tick(96);
+  const partial = frame()[0]?.trim() ?? '';
+  assert.ok(partial.length > 0 && partial !== 'Sessions' && 'Sessions'.endsWith(partial));
+  t.mock.timers.tick(200);
+  assert.equal(frame()[0]?.trim(), 'Sessions');
+  assert.equal(frame().at(-1)?.trim(), '');
+
+  screen['handleTerminalInput']('\u001B[D');
+  t.mock.timers.tick(200);
+  assert.equal(frame()[0]?.includes('Sessions'), false);
+});
+
+for (const [width, height, both] of [
+  [34, 10, false],
+  [67, 16, false],
+  [68, 1, true],
+  [123, 30, true],
+] as const) {
+  test(`shows ${both ? 'both panels' : 'sessions instead of files'} at ${width} × ${height}`, async t => {
+    const {screen, split, dispatch, request, widget} = await openSidebar(t);
+    t.after(() => widget.dispose());
+    t.mock.timers.enable({apis: ['Date', 'setInterval']});
+    t.mock.property(screen.terminal, 'columns', width);
+    t.mock.property(screen.terminal, 'rows', height);
+    focusEditor(screen);
+    await dispatch('resources_discover');
+
+    const frame = (): ReturnType<typeof renderLayoutFrame> =>
+      renderLayoutFrame(split, width, height, request);
+
+    frame();
+    t.mock.timers.tick(200);
+    assert.match(frame().lines[0] ?? '', /Edits/u);
+
+    screen['handleTerminalInput']('\u001B[D');
+    t.mock.timers.tick(200);
+    const opened = frame();
+
+    assert.match(opened.lines[0] ?? '', /Sessions/u);
+    assert.equal(opened.lines[0]?.includes('Edits'), both);
+
+    screen['handleTerminalInput']('\u001B[D');
+    t.mock.timers.tick(200);
+    frame();
+    t.mock.timers.tick(200);
+    assert.match(frame().lines[0] ?? '', /Edits/u);
+  });
+}
 
 test('routes scrolling and comparison clicks to the sidebar', async t => {
   const {widget, side, gap, scroll, body, store, mouse, dispatch, notify, config} =
@@ -261,9 +395,8 @@ test('preserves the scroll anchor through a history refresh', async t => {
   widget.dispose();
 });
 
-test('clears edits from the header before clearing all history', async t => {
-  const {widget, scroll, body, store, mouse, dispatch, request, handler, ctx} =
-    await openSidebar(t);
+test('clears only edits from the edits header', async t => {
+  const {widget, scroll, body, store, mouse, dispatch, request} = await openSidebar(t);
 
   await dispatch('resources_discover');
   const rows = body.render(32);
@@ -274,22 +407,15 @@ test('clears edits from the header before clearing all history', async t => {
 
   await t.waitFor(() => assert.ok(request.mock.callCount() > redraws));
 
+  const reads = await store.reads.load();
   assert.deepEqual(await store.edits.load(), []);
-
-  await handler('clear', ctx);
-
-  assert.deepEqual(await store.reads.load(), []);
+  assert.equal(reads.length, 25);
 
   widget.dispose();
 });
 
 test('restores the original layout on shutdown', async t => {
-  const {widget, screen, original, handler, ctx, config, on, setWidget, terminal} =
-    await openSidebar(t);
-
-  await handler('', ctx);
-
-  assert.deepEqual(setWidget.mock.calls.at(-1)?.arguments, ['pi-ui-sidebar', undefined]);
+  const {widget, screen, original, ctx, on, setWidget} = await openSidebar(t);
 
   for (const call of on.mock.calls.filter(item => item.arguments[0] === 'session_shutdown')) {
     await call.arguments[1]({}, ctx);
@@ -300,9 +426,15 @@ test('restores the original layout on shutdown', async t => {
   widget.dispose();
 
   assert.equal(screen['layoutRoot'], original);
+});
 
-  await writeFile(config, '{}');
-  await handler('', ctx);
-  const plain = setWidget.mock.calls.at(-1)?.arguments[1](new TuiMainScreen(terminal), theme);
-  plain.dispose();
+test('leaves the main screen layout alone', async t => {
+  const {dispatch, setWidget} = await setupExtension(t);
+  await dispatch('session_start');
+  const screen = new TuiMainScreen({rows: 16, columns: 120} as Terminal);
+
+  const widget = setWidget.mock.calls[0]?.arguments[1](screen, theme);
+  widget.dispose();
+
+  assert.deepEqual(screen.children, []);
 });
