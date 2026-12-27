@@ -23,7 +23,7 @@ In fullscreen mode with an empty prompt, press ← for sessions or → for files
 
 In the sessions panel, use ↑/↓ and Enter or click to open a session or toggle a folder. Like `/resume`, switching replaces the current session and restores its working directory. Finish any running tasks first.
 
-The file panel opens automatically after the first successful `read`, `edit` or `write`. Tracking continues while hidden. Files listed in **Edits** are hidden from **Reads** until you clear or revert the edits.
+The file panel stays closed until you press →, even when files are tracked. Tracking continues while hidden. Files listed in **Edits** are hidden from **Reads** until you clear or revert the edits.
 
 - Click a file or directory to open it in terminals that support links. Click the line counts to compare the original and current file in your editor.
 - Click × to clear a section without changing your files.

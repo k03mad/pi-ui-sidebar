@@ -164,9 +164,12 @@ const openSidebar = async (
   };
 };
 
-test('shows the split only for non-empty history with enough space', async t => {
+test('keeps the split hidden until right opens it with enough space', async t => {
   const {widget, screen, original, split, chat, side, gap, visible, dispatch, request} =
     await openSidebar(t);
+
+  t.after(() => widget.dispose());
+  focusEditor(screen);
 
   assert.deepEqual(widget.render(), []);
 
@@ -183,6 +186,10 @@ test('shows the split only for non-empty history with enough space', async t => 
 
   await dispatch('resources_discover');
 
+  assert.equal(visible(120), false);
+
+  screen['handleTerminalInput']('\u001B[C');
+
   assert.equal(visible(120), true);
   assert.equal(visible(34), true);
   assert.equal(visible(33), false);
@@ -196,16 +203,19 @@ test('shows the split only for non-empty history with enough space', async t => 
   assert.equal(screen['layoutRoot'], original);
 });
 
-test('slides in automatically and scrolls files through the last terminal row', async t => {
-  const {split, scroll, dispatch, request, widget} = await openSidebar(t);
+test('slides in on right and scrolls files through the last terminal row', async t => {
+  const {screen, split, scroll, dispatch, request, widget} = await openSidebar(t);
   t.after(() => widget.dispose());
   t.mock.timers.enable({apis: ['Date', 'setInterval']});
+  focusEditor(screen);
 
   const frame = (): string[] =>
     renderLayoutFrame(split, 120, 16, request).lines.map(stripTerminalSequences);
 
   await dispatch('resources_discover');
-  assert.equal(frame()[0]?.trim(), '');
+  assert.equal(frame()[0]?.includes('Edits'), false);
+
+  screen['handleTerminalInput']('\u001B[C');
   t.mock.timers.tick(64);
   const moving = frame()[0]?.indexOf('Edits') ?? -1;
   t.mock.timers.tick(180);
@@ -233,7 +243,15 @@ test('toggles with right and keeps new files hidden until the next press', async
   await dispatch('resources_discover');
   frame();
   t.mock.timers.tick(200);
-  assert.equal(frame().root.children[0]?.rect.width, 86);
+  assert.equal(frame().root.children[0]?.rect.width, 120);
+
+  screen['handleTerminalInput']('\u001B[C');
+  t.mock.timers.tick(64);
+  const opening = frame();
+  assert.equal(opening.root.children[0]?.rect.width, 86);
+  assert.ok(stripTerminalSequences(opening.lines[0] ?? '').indexOf('Edits') > 88);
+  t.mock.timers.tick(200);
+  assert.match(frame().lines.join('\n'), /\+r0/u);
 
   screen['handleTerminalInput']('\u001B[C');
   t.mock.timers.tick(48);
@@ -247,11 +265,32 @@ test('toggles with right and keeps new files hidden until the next press', async
 
   screen['handleTerminalInput']('\u001B[C');
   t.mock.timers.tick(64);
-  const opening = frame();
-  assert.equal(opening.root.children[0]?.rect.width, 86);
-  assert.ok(stripTerminalSequences(opening.lines[0] ?? '').indexOf('Edits') > 88);
+  const reopened = frame();
+  assert.equal(reopened.root.children[0]?.rect.width, 86);
+  assert.ok(stripTerminalSequences(reopened.lines[0] ?? '').indexOf('Edits') > 88);
   t.mock.timers.tick(200);
   assert.match(frame().lines.join('\n'), /new\.ts/u);
+});
+
+test('right opens the file panel when no files are tracked', async t => {
+  const {screen, split, request, widget} = await openSidebar(t);
+  t.after(() => widget.dispose());
+  t.mock.timers.enable({apis: ['Date', 'setInterval']});
+  focusEditor(screen);
+
+  const frame = (): ReturnType<typeof renderLayoutFrame> =>
+    renderLayoutFrame(split, 120, 16, request);
+
+  assert.equal(frame().root.children[0]?.rect.width, 120);
+
+  screen['handleTerminalInput']('\u001B[C');
+  t.mock.timers.tick(200);
+  assert.equal(frame().root.children[0]?.rect.width, 86);
+  assert.equal(stripTerminalSequences(frame().lines.join('\n')).includes('Edits'), false);
+
+  screen['handleTerminalInput']('\u001B[C');
+  t.mock.timers.tick(200);
+  assert.equal(frame().root.children[0]?.rect.width, 120);
 });
 
 test('keeps navigation keys out of editor history while the sessions list is loading', async t => {
@@ -309,7 +348,7 @@ for (const [width, height, both] of [
     const frame = (): ReturnType<typeof renderLayoutFrame> =>
       renderLayoutFrame(split, width, height, request);
 
-    frame();
+    screen['handleTerminalInput']('\u001B[C');
     t.mock.timers.tick(200);
     assert.match(frame().lines[0] ?? '', /Edits/u);
 

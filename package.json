@@ -1,6 +1,6 @@
 {
   "name": "@k03mad/pi-ui-sidebar",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Resume Pi sessions by project, track files Pi reads and edits, and compare file versions in your editor",
   "keywords": [
     "edits",

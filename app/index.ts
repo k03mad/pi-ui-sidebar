@@ -134,9 +134,7 @@ export default (pi: ExtensionAPI): void => {
         const right = slide(
           screen,
           'right',
-          width =>
-            (!navigation.motion.active || width >= 2 * columnWidth) &&
-            files.edits.length + files.reads.length > 0,
+          width => !navigation.motion.active || width >= 2 * columnWidth,
         );
 
         const history = fileColumn(

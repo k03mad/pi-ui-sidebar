@@ -19,7 +19,7 @@ export const slide = (
   onOpen?: () => void,
   navigate?: (key: 'up' | 'down' | 'enter') => void,
 ): Slide => {
-  let open = key === 'right';
+  let open = false;
   let offset = panelWidth;
   let timer: NodeJS.Timeout | undefined;
 

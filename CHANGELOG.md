@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.7.0]
+
+### Changed
+
+- The file panel stays closed until you press →, even when files are tracked. Press → to open it even with no tracked files.
+
 ## [0.6.0]
 
 ### Added

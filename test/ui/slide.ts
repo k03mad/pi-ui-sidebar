@@ -24,6 +24,11 @@ const setup = (
   const editor = focusEditor(screen);
   const motion = slide(screen, navigate ? 'left' : 'right', () => true, undefined, navigate);
   t.after(() => motion.dispose());
+
+  if (!navigate) {
+    screen['handleTerminalInput'](right);
+  }
+
   motion.visible(80);
   t.mock.timers.tick(200);
   return {screen, motion, editor};
